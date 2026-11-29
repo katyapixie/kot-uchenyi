@@ -7,7 +7,7 @@
 
   /* словарь из тематических колод: одно слово без артикля → перевод */
   const LEX = new Map();
-  for (const t of [...TOPICS, ...(window.BOOKS || [])]) for (const w of t.words) for (const part of w[0].split(' / ')) {
+  for (const t of [...TOPICS, ...(window.BOOKS || []), ...(window.BASIC_PACKS || [])]) for (const w of t.words) for (const part of w[0].split(' / ')) {
     const bare = lower(part).replace(/^(o|a|os|as|um|uma)\s+/, '').replace(/[!?.…]/g, '').trim();
     if (bare && !bare.includes(' ') && !LEX.has(bare)) LEX.set(bare, { pt: w[0], ru: w[1], topic: t.title });
   }
@@ -100,16 +100,100 @@
     else if (c === 'rate_limited') box.append(anBlock({ k: 'Claude', m: 'Слишком много вопросов подряд.', g: 'Подожди минуту и спроси снова.' }));
     else if (c !== 'cancelled') box.append(anBlock({ k: 'Claude', m: 'Не получилось получить ответ.', g: 'Попробуй ещё раз чуть позже.' }));
   }
+  /* ---------- перевод из сети: когда кот слово не знает, а Claude рядом нет ----------
+     MyMemory даёт русский перевод, английский Викисловарь — начальную форму и грамматику. Ответы копятся в браузере. */
+  const WEB_KEY = 'kot-web';
+  let webMemo = {}; try { webMemo = JSON.parse(localStorage.getItem(WEB_KEY) || '{}'); } catch (e) { }
+  function memoSave() {
+    const keys = Object.keys(webMemo); if (keys.length > 3000) keys.slice(0, 500).forEach(k => delete webMemo[k]);
+    try { localStorage.setItem(WEB_KEY, JSON.stringify(webMemo)); } catch (e) { }
+  }
+  const POS_RU = { Verb: 'глагол', Noun: 'существительное', Adjective: 'прилагательное', Adverb: 'наречие', Preposition: 'предлог', Pronoun: 'местоимение', Conjunction: 'союз', Article: 'артикль', Determiner: 'определитель', Contraction: 'слияние', Interjection: 'междометие', Numeral: 'числительное', Participle: 'причастие', 'Proper noun': 'имя собственное' };
+  const GRAM = [['present indicative', 'Presente'], ['preterite indicative', 'Pretérito Perfeito'], ['imperfect indicative', 'Imperfeito'], ['pluperfect indicative', 'Mais-que-perfeito'],
+    ['future indicative', 'Futuro'], ['conditional', 'Condicional'], ['present subjunctive', 'Presente do Conjuntivo'], ['imperfect subjunctive', 'Imperfeito do Conjuntivo'],
+    ['future subjunctive', 'Futuro do Conjuntivo'], ['negative imperative', 'Imperativo с não'], ['affirmative imperative', 'Imperativo'], ['imperative', 'Imperativo'],
+    ['personal infinitive', 'Infinitivo pessoal'], ['gerund', 'Gerúndio'], ['past participle', 'Particípio'], ['first', '1-е'], ['second', '2-е'], ['third', '3-е'], ['-person', ' лицо'],
+    ['singular', 'ед. ч.'], ['plural', 'мн. ч.'], ['masculine', 'м. р.'], ['feminine', 'ж. р.'], ['diminutive', 'уменьшительное'], ['augmentative', 'увеличительное'], ['superlative', 'превосходная степень']];
+  const GRAM_HINT = /person|singular|plural|participle|infinitive|gerund|imperative|feminine|masculine|diminutive|augmentative|superlative/i;
+  const gramRu = s => GRAM.reduce((t, [en, ru]) => t.split(en).join(ru), s.toLowerCase()).replace(/\//g, ' и ').replace(/\s+/g, ' ').trim();
+  async function getJSON(url) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
+    try { const r = await fetch(url, { signal: ac.signal }); return r.ok ? await r.json() : null; } finally { clearTimeout(t); }
+  }
+  async function mmTranslate(q) {
+    const j = await getJSON('https://api.mymemory.translated.net/get?langpair=pt-PT|ru-RU&q=' + encodeURIComponent(q));
+    const text = (j && j.responseData && j.responseData.translatedText) || '';
+    if (j && (+j.responseStatus === 429 || /MYMEMORY WARNING/i.test(text))) throw Object.assign(new Error('quota'), { quota: true });
+    return j ? { text, matches: j.matches || [] } : null;
+  }
+  async function webWord(raw) {
+    const w = lower(raw);
+    if (webMemo[w]) return webMemo[w];
+    const [mm, wk] = await Promise.allSettled([mmTranslate(raw), getJSON('https://en.wiktionary.org/api/rest_v1/page/definition/' + encodeURIComponent(w))]);
+    const r = {};
+    if (mm.status === 'rejected' && mm.reason && mm.reason.quota) r.quota = true;
+    if (mm.status === 'fulfilled' && mm.value) {
+      /* в памяти MyMemory много случайных переводов от анонимов: выше ставим машинный перевод и Википедию,
+         остальное — только если лучше ничего нет; и только короткие чисто русские варианты */
+      const { text, matches } = mm.value, rank = m => m['created-by'] === 'MT!' ? 3 : m['created-by'] === 'Wikipedia' || +m.quality >= 70 ? 2 : 1;
+      const list = [...matches.filter(m => m.match >= .85).map(m => ({ t: m.translation, s: rank(m) })), { t: text, s: 1 }]
+        .map(x => ({ t: String(x.t || '').trim().toLocaleLowerCase('ru'), s: x.s })).filter(x => /^[а-яё][а-яё\s,()-]*$/i.test(x.t) && x.t.length < 30)
+        .sort((a, b) => b.s - a.s);
+      r.ru = [...new Set(list.filter((x, i) => i === 0 || x.s >= 2).map(x => x.t))].slice(0, 3).join(', ');
+    }
+    const en = [];
+    for (const e of (wk.status === 'fulfilled' && wk.value && wk.value.pt) || []) for (const d of e.definitions || []) {
+      const t = String(d.definition || '').replace(/<[^>]+>/g, '').trim(); if (!t) continue;
+      const f = t.match(/^(.+?) of ([\p{L}-]+)/u);
+      if (f && GRAM_HINT.test(f[1])) { if (!r.form) Object.assign(r, { lemma: f[2], form: gramRu(f[1]), pos: POS_RU[e.partOfSpeech] || '' }); }
+      else if (en.length < 2) { en.push(t.replace(/\s*\([^)]*\)/g, '')); r.pos = r.pos || POS_RU[e.partOfSpeech] || ''; }
+    }
+    if (en.length) r.en = [...new Set(en.join('; ').split(/[;,]\s*/).filter(Boolean))].slice(0, 4).join(', ');
+    if (!r.quota && (r.ru || r.form || r.en)) { webMemo[w] = r; memoSave(); }
+    return r;
+  }
+  /* разбор из сети в виде записи словаря: перевод, «от comer: 3-е лицо ед. ч. Pretérito Perfeito» */
+  function webEntry(raw, r) {
+    const lemma = r.lemma && lower(r.lemma) !== lower(raw) ? r.lemma : '', lk = lemma && known(lower(lemma));
+    const from = lemma ? `от ${lemma}${lk ? ' — ' + lk.ru : ''}${r.form ? ': ' + r.form : ''}` : r.form;
+    const m = r.ru || (lk && lk.ru) || r.en || '';
+    return { k: (r.pos ? r.pos + ' · ' : '') + (r.ru ? 'из сети' : 'Викисловарь'), m, g: [from, r.en && m !== r.en ? 'англ.: ' + r.en : '', r.quota ? 'Лимит русских переводов на сегодня кончился, завтра снова заработает.' : ''].filter(Boolean).join('. ') };
+  }
+  async function showWeb(raw, box, entries) {
+    box.append(anBlock({ k: 'Ищу в сети', m: '…' }));
+    let r = {}; try { r = await webWord(raw); } catch (e) { }
+    box.innerHTML = '';
+    if (!r.ru && !r.form && !r.en) {
+      box.append(anBlock({ k: 'Перевод не нашёлся', m: r.quota ? 'Лимит бесплатных переводов на сегодня кончился.' : 'Ни у кота, ни в сети.', g: r.quota ? 'Завтра снова заработает. Пока можно открыть Priberam.' : 'Проверь интернет или открой толковый словарь Priberam.' }));
+      return;
+    }
+    const e = webEntry(raw, r);
+    box.append(anBlock(e));
+    entries.unshift(e);
+    const sw = S.words.find(x => lower(x.w) === lower(raw));
+    if (sw && !sw.ru) { sw.ru = e.m; sw.g = e.g; Store.save('words'); }
+  }
+  async function phraseWeb(ctx, box) {
+    const key = 's:' + ctx, out = anBlock({ k: 'Перевод фразы · из сети', m: webMemo[key] || 'Перевожу…' });
+    box.innerHTML = ''; box.append(out);
+    if (webMemo[key]) return;
+    try {
+      const r = await mmTranslate(ctx.slice(0, 480));
+      if (!r || !r.text) throw new Error('empty');
+      out.querySelector('.m').textContent = webMemo[key] = r.text; memoSave();
+    } catch (e) { out.querySelector('.m').textContent = e.quota ? 'Лимит бесплатных переводов на сегодня кончился, завтра снова заработает.' : 'Не получилось перевести. Проверь интернет.'; }
+  }
   function showWord(raw, ctx, span, root) {
     document.querySelectorAll('.w.sel').forEach(x => x.classList.remove('sel'));
     if (span) span.classList.add('sel');
     const entries = lookup(raw);
     pop.innerHTML = '';
     pop.append(popHead(raw, sayBtn(raw)));
+    const webBox = h('div'), aiBox = h('div');
     if (entries.length) entries.forEach(e => pop.append(anBlock(e)));
-    else pop.append(anBlock({ k: 'Нет в словаре кота', m: 'Это слово кот пока не знает.', g: Store.sample ? 'Спроси Claude или открой толковый словарь Priberam.' : Store.db ? 'Сохрани его — я переведу и сделаю карточку, когда попросишь в чате.' : 'Сохрани его в «Мои слова» — оттуда список можно скопировать в чат с Claude.' }));
-    const aiBox = h('div');
-    pop.append(aiBox);
+    else if (Store.sample) pop.append(anBlock({ k: 'Нет в словаре кота', m: 'Это слово кот пока не знает.', g: 'Спроси Claude или открой толковый словарь Priberam.' }));
+    else showWeb(raw, webBox, entries);
+    pop.append(webBox, aiBox);
     const isSaved = savedSet().has(lower(raw));
     const saveBtn = h('button', { class: 'btn gold', disabled: isSaved ? true : null, onclick: () => {
       const best = entries[0];
@@ -138,7 +222,7 @@
             { modelTier: 'quick', onText: ({ text }) => { out.querySelector('.m').textContent = text; } });
         } catch (e) { claudeErr(e, aiBox); }
       } }, 'Перевести фразу'));
-    }
+    } else if (ctx && ctx !== raw) acts.append(h('button', { class: 'btn', onclick: ev => { ev.currentTarget.disabled = true; phraseWeb(ctx, aiBox); } }, 'Перевести фразу'));
     acts.append(h('a', { class: 'btn ghost', href: 'https://dicionario.priberam.org/' + encodeURIComponent(lower(raw)), target: '_blank', rel: 'noopener', html: 'Priberam ' + '↗' }));
     pop.append(acts);
     pop.classList.add('on');
@@ -218,7 +302,7 @@
     ta.value = draft || 'A Alice estava a começar a ficar muito cansada de estar sentada ao lado da irmã, sem nada para fazer.';
     const box = h('div', { class: 'reader' }); sizeBtns(extra, box);
     const info = h('p', { class: 'lead', style: 'font-size:14px' });
-    const setInfo = () => { info.textContent = Store.sample ? 'Слова из словаря кота разберутся сразу. Незнакомые можно спросить у Claude прямо в карточке слова.' : 'Работает словарь кота: глаголы и частые слова. Незнакомые сохраняй в «Мои слова» — я переведу их по просьбе в чате.'; };
+    const setInfo = () => { info.textContent = Store.sample ? 'Слова из словаря кота разберутся сразу. Незнакомые можно спросить у Claude прямо в карточке слова.' : 'Нажми на любое слово. Если кот его не знает, он найдёт его в интернете: перевод — в MyMemory, начальную форму и грамматику — в Викисловаре (CC BY-SA). Найденное запоминается в этом браузере.'; };
     setInfo(); document.addEventListener('kot:sample', setInfo, { once: true });
     const go = () => {
       const text = ta.value.trim(); try { localStorage.setItem('kot-mytext', ta.value); } catch (e) { }
@@ -276,6 +360,16 @@
         } catch (e) { toast(e && e.code === 'rate_limited' ? 'Слишком много запросов, попробуй позже' : 'Claude сейчас не ответил'); }
         draw();
       } }, `Перевести с Claude (${missing.length})`));
+      else if (missing.length) row.append(h('button', { class: 'btn', onclick: async ev => {
+        const b = ev.currentTarget; b.disabled = true;
+        let done = 0;
+        for (const sw of missing.slice(0, 40)) {
+          b.textContent = `Ищу в сети… ${done + 1} из ${Math.min(missing.length, 40)}`;
+          try { const r = await webWord(sw.w); if (r.ru || r.form || r.en) { const e = webEntry(sw.w, r); sw.ru = e.m; sw.g = e.g; done++; } } catch (e) { }
+        }
+        Store.save('words'); toast(done ? `Нашлись переводы: ${done}` :'Перевести не получилось. Проверь интернет.');
+        draw();
+      } }, `Перевести из сети (${missing.length})`));
       w.append(row);
       if (!S.words.length) { w.append(h('div', { class: 'note' }, 'Пока пусто. Открой любую историю, нажми на слово и выбери «В мои слова».')); return; }
       const list = h('div', { class: 'list' });
