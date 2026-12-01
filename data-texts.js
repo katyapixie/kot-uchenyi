@@ -227,7 +227,7 @@ window.MISSIONS = [
 /* План обучения: этапы, а не жёсткий календарь */
 window.PLAN = [
   {wk:'Недели 1–3', title:'Выживание и настоящее время', grammar:['Presente правильных глаголов на -ar, -er, -ir','ser и estar; ter, ir, fazer','Артикли и слияния: no, na, do, da, ao, à','Числа и цены: doze euros e cinquenta'],
-    topics:'Магазин и рынок, кафе, приветствия', goal:'Купить, заказать, поздороваться и сказать «não percebi, pode repetir?»', open:['fuse','slA','f0','f1','f2','pr1','pr3','b3','b6','b8','irr','reg','loja','cafe']},
+    topics:'Магазин и рынок, кафе, приветствия', goal:'Купить, заказать, поздороваться и сказать «não percebi, pode repetir?»', open:['lessons','fuse','slA','f0','f1','f2','pr1','pr3','b3','b6','b8','irr','reg','loja','cafe']},
   {wk:'Недели 4–6', title:'Неправильные глаголы и «прямо сейчас»', grammar:['Presente неправильных: poder, querer, saber, vir, dar, pôr, trazer…','estar a + инфинитив: estou a ler','ir + инфинитив: vou comprar','ter de + инфинитив: tenho de sair'],
     topics:'Курьеры и мастера, прогулка с собакой', goal:'Справиться с доставкой, мастером и разговором о собаке', open:['phrases','f3','f12','f6','pr2','pr4','pr9','b1','b5','casa','cao','s1','s2']},
   {wk:'Недели 7–10', title:'Pretérito Perfeito — что я сделала', grammar:['Perfeito правильных: comprei, comi, abri','В европейском португальском: falamos ≠ falámos','Perfeito неправильных: fui, fiz, tive, estive, disse, vi','Слова времени: ontem, na semana passada, há dois dias'],

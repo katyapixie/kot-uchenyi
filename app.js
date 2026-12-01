@@ -38,7 +38,8 @@
     restart: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
     shelf: '<path d="M5 4v15M9 4v15"/><path d="M13.5 5.5l4.5 13.5"/><path d="M3 20h18"/>',
     talk: '<path d="M3 5h12v8H8l-5 4z"/><path d="M15 9h6v8l-3-2h-6v-2"/>',
-    merge: '<path d="M5 3v4a5 5 0 0 0 5 5h4a5 5 0 0 0 5-5V3"/><path d="M12 12v9"/>'
+    merge: '<path d="M5 3v4a5 5 0 0 0 5 5h4a5 5 0 0 0 5-5V3"/><path d="M12 12v9"/>',
+    folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
   };
   const ico = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
   let toastTimer;
@@ -162,10 +163,11 @@
     return { forms: f.pres.map((w, i) => c.refl ? (i === 3 ? w.replace(/s$/, '') + '-nos' : w + '-' + CL[i]) : w), x: x.pres };
   }
   const presIrr = c => conj(c.v).x.pres.some(Boolean);
-  /* фразы из чата: слияния отмечены скобками — Vou {ao} médico; объект вместо записи — глагол на presente */
+  /* фразы из чата: слияния отмечены скобками — Vou {ao} médico; объект вместо записи — глагол на presente
+     ({refl} — возвратный, {full} — карточка со всеми временами) */
   const unmark = s => s.replace(/[{}]/g, '');
   function phraseCard(pref, it) {
-    if (!Array.isArray(it)) return presCard({}, [it.verb, it.ex, it.exRu, it.ru, it.note]);
+    if (!Array.isArray(it)) return it.full ? (VMAP.get(it.verb) ? verbCard(VMAP.get(it.verb)) : null) : presCard({ refl: it.refl }, [it.verb, it.ex, it.exRu, it.ru, it.note]);
     const [pt, ru, note] = it, p = unmark(pt);
     return { id: pref + p, kind: 'word', pt: p, mk: pt.includes('{') ? pt : null, ru, note };
   }
@@ -200,6 +202,7 @@
       ...(window.BASIC_PACKS || []).map(pk => ({ id: pk.id, title: pk.title, sub: pk.sub, basic: true, cards: pk.words.map(w => wordCard('b:' + pk.id + ':', w)) })),
       ...(window.PHRASE_PACKS || []).map(pk => ({ id: pk.id, title: pk.title, sub: pk.sub, phrase: true, cards: pk.items.map(it => phraseCard('f:' + pk.id + ':', it)).filter(Boolean) })),
       ...fusionDecks(),
+      ...(window.LESSON_FOLDERS || []).flatMap(f => f.packs.map(pk => ({ id: pk.id, title: pk.title, sub: pk.sub, lesson: f.title, cards: pk.items.map(it => phraseCard('l:' + pk.id + ':', it)).filter(Boolean) }))),
       ...(window.BOOKS || []).map(b => ({ id: b.id, title: b.title + ' · слова', sub: 'слова перед чтением', book: true, cards: b.words.map(w => wordCard('bk:' + b.id + ':', w)) })),
       ...(window.BR_PT ? [{ id: 'br', title: 'Бразильский → европейский', sub: 'чтобы читать бразильские книги', book: true, cards: BR_PT.map(w => wordCard('br:', w)) }] : []),
       { id: 'mine', title: 'Мои слова', sub: 'из чтения', mine: true, cards: S.words.filter(w => w.ru).map(w => wordCard('m:', [w.w, w.ru, w.ctx || '', '', w.g || ''])) }
@@ -275,6 +278,7 @@
     const mi = missionIndex(), doneToday = S.missions[todayKey()] != null;
     const t = $('#tiles'); t.innerHTML = '';
     t.append(
+      tile('folder', 'Уроки с репетитором', groupSub(all.filter(d => d.lesson), 'паков по конспекту: глаголы, правила, слова'), openLessons, 'gold wide'),
       tile('bolt', 'Неправильные глаголы', deckSub(D('irr')), () => openDeck('irr'), 'gold'),
       tile('cards', 'Правильные глаголы', deckSub(D('reg')), () => openDeck('reg')),
       tile('leaf', 'Слова по темам', topicsDue.due ? `${topicsDue.due} к повторению` : `магазин, собака, курьер…`, openTopics),
@@ -332,6 +336,18 @@
       w.append(h('p', { class: 'lead' }, lead));
       if (kind === 'fuse') w.append(fusionRef());
       deckRows(w, decks().filter(pick));
+    });
+  }
+  /* уроки с репетитором: папки по темам конспекта, в каждой — паки */
+  function openLessons() {
+    open('Уроки с репетитором', w => {
+      w.append(h('p', { class: 'lead' }, 'Всё, что прошли на занятиях: глаголы с формами, правила и слова. Карточки идут по папкам, внутри — в порядке уроков.'));
+      if (window.LESSON_FIXES) w.append(h('div', { class: 'note' }, h('b', null, 'Что я поправила. '), LESSON_FIXES));
+      const all = decks();
+      for (const f of window.LESSON_FOLDERS || []) {
+        w.append(h('div', { class: 'fold' }, f.title));
+        deckRows(w, all.filter(d => d.lesson === f.title));
+      }
     });
   }
   function fusionRef() {
@@ -547,7 +563,7 @@
     });
   }
 
-  window.App = { h, ico, say, sayBtn, toast, lower, plain, S, Store, VIDX, TNAME, PERS, conj, open, back, home, openMenu, closeMenu, openDeck, startDeck, openDrill, openTopics, openPackList, deckSub, refreshLights, backContent, decks, todayKey, missionIndex };
+  window.App = { h, ico, say, sayBtn, toast, lower, plain, S, Store, VIDX, TNAME, PERS, conj, open, back, home, openMenu, closeMenu, openDeck, startDeck, openDrill, openTopics, openPackList, openLessons, deckSub, refreshLights, backContent, decks, todayKey, missionIndex };
   document.addEventListener('kot:data', () => { refreshLights(); if ($('#menu').classList.contains('on')) openMenu(); });
   refreshLights();
   Store.init();

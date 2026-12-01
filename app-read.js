@@ -404,7 +404,7 @@
     const go = {
       irr: ['Неправильные глаголы', () => A.openDeck('irr')], reg: ['Правильные глаголы', () => A.openDeck('reg')],
       drill: ['Тренажёр форм', A.openDrill], songs: ['Песни', A.openSongs], mytext: ['Мой текст', A.openMyText], words: ['Мои слова', A.openWords], books: ['Книжная полка', A.openBooks],
-      phrases: ['Фразы на каждый день', () => A.openPackList('phrase')], fuse: ['Слияния предлогов', () => A.openPackList('fuse')]
+      lessons: ['Уроки с репетитором', A.openLessons], phrases: ['Фразы на каждый день', () => A.openPackList('phrase')], fuse: ['Слияния предлогов', () => A.openPackList('fuse')]
     };
     for (const t of TOPICS) go[t.id] = [t.title, () => A.openDeck(t.id)];
     for (const s of STORIES) go[s.id] = [s.title, () => openStory(s.id)];
