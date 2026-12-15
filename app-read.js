@@ -48,8 +48,10 @@
   function claudeEntry(r, raw) {
     const t = TENSE[r.tense] ? r.tense : '', lemma = String(r.lemma || '').trim();
     const f = { t, p: Array.isArray(r.persons) ? r.persons.map(Number).filter(i => i >= 0 && i <= 4) : [], gn: typeof r.gn === 'string' ? r.gn.trim().replace(/\.$/, '') : '' };
-    const g = formText(f, raw, lemma, '');
-    return { k: 'Claude · ' + (t ? 'глагол ' + (lemma || raw) : (r.pos || 'разбор')), m: String(r.ru || ''), g: [g, r.note].filter(Boolean).join('\n'), sg: savedGloss(!!t, lemma, '', g), v: !!t };
+    const g = formText(f, raw, lemma, ''), usual = String(r.usual || '').trim().replace(/\.$/, '');
+    /* ru — значение в этом предложении; если обычно слово значит другое, Claude называет и его: «вообще так, а здесь вот так» */
+    const ul = usual && lower(usual) !== lower(String(r.ru || '')) ? `Обычное значение: ${usual}.` : '';
+    return { k: 'Claude · ' + (t ? 'глагол ' + (lemma || raw) : (r.pos || 'разбор')), m: String(r.ru || ''), g: [ul, g, r.note].filter(Boolean).join('\n'), sg: savedGloss(!!t, lemma, '', g), v: !!t };
   }
   const PRON = { se: 'себя / -ся (возвратная частица)', me: 'меня, мне', te: 'тебя, тебе', lhe: 'ему, ей, вам', lhes: 'им, вам', o: 'его (объект)', a: 'её (объект)', os: 'их', as: 'их (ж.р.)', nos: 'нас, нам', vos: 'вас', lo: 'его', la: 'её', no: 'его', na: 'её' };
 
@@ -314,17 +316,90 @@
       out.querySelector('.m').textContent = webMemo[key] = r.text; memoSave();
     } catch (e) { out.querySelector('.m').textContent = e.quota ? 'Лимит бесплатных переводов на сегодня кончился, завтра снова заработает.' : 'Не получилось перевести. Проверь интернет.'; }
   }
+  /* ---------- слово в этой фразе: переводим кусок предложения вокруг слова и ищем в переводе, чем стало само слово ----------
+     Обычное значение даёт словарь, а этот блок — значение здесь: в dei com o gato dar — «нашла», а не «дала». */
+  const ruNorm = s => s.toLocaleLowerCase('ru').replace(/ё/g, 'е');
+  const PT_FUNC = new Set('o a os as um uma uns umas de do da dos das em no na nos nas num numa ao à aos às pelo pela pelos pelas por para com sem que e ou mas se'.split(' '));
+  const RU_STOP = new Set('в во на с со к ко по о об обо у и а но же ли не ни что это как из за от до для бы то так уже ещё я ты он она оно мы вы они мне меня тебе тебя его её ему ей нам нас вам вас им их себя очень там тут здесь'.split(' ').map(ruNorm));
+  const ruWords = list => [...new Set(list.join(', ').replace(/\([^)]*\)/g, ' ').split(/[^А-Яа-яЁё]+/).map(ruNorm).filter(w => w.length > 1))];
+  const webRu = w => { const r = webMemo[lower(w)]; return r ? [r.ru, ...Object.values(r.lru || {})].filter(Boolean) : []; };
+  /* похожи ли слово из словаря a и слово из перевода b: общий корень от начала, приставку вроде по- пропускаем (ужинать — поужинал) */
+  function ruHit(a, b) {
+    if (a === b) return a.length;
+    if (a.length < 3 || b.length < 3) return 0;
+    if (Math.min(a.length, b.length) <= 4) {
+      const [s, l] = a.length <= b.length ? [a, b] : [b, a], st = s.length > 3 && /[аеиоуыэюяь]$/.test(s) ? s.slice(0, -1) : s;
+      return l.startsWith(st) && l.length - st.length <= 3 ? st.length : 0;
+    }
+    let best = 0;
+    for (let i = 0; i <= 2; i++) for (let j = 0; j <= 4; j++) { let k = 0; while (i + k < a.length && j + k < b.length && a[i + k] === b[j + k]) k++; if (k > best) best = k; }
+    return best >= 4 && best >= .6 * Math.min(a.length, b.length) ? best : 0;
+  }
+  /* кусок предложения вокруг слова: его часть до запятой, по три слова с каждой стороны; если в части меньше трёх слов — всё предложение */
+  function ctxPhrase(raw, ctx) {
+    const ws = [...ctx.matchAll(WORD)];
+    let i = ws.findIndex(m => m[0] === raw); if (i < 0) i = ws.findIndex(m => lower(m[0]) === lower(raw));
+    if (i < 0 || ws.length < 2) return null;
+    const cl = []; let c = 0;
+    ws.forEach((m, j) => { if (j && /[,;:()«»"“”—–]/.test(ctx.slice(ws[j - 1].index + ws[j - 1][0].length, m.index))) c++; cl.push(c); });
+    let a = i, b = i;
+    while (a > 0 && cl[a - 1] === cl[i]) a--;
+    while (b < ws.length - 1 && cl[b + 1] === cl[i]) b++;
+    if (b - a < 2) { a = 0; b = ws.length - 1; }
+    a = Math.max(a, i - 3); b = Math.min(b, i + 3);
+    return { pt: ctx.slice(ws[a].index, ws[b].index + ws[b][0].length), others: ws.slice(a, b + 1).map(m => m[0]).filter((w, j) => j + a !== i), whole: a === 0 && b === ws.length - 1 };
+  }
+  function ctxMatch(raw, entries, others, tr) {
+    const tk = [...tr.matchAll(/[А-Яа-яЁё]+/g)].map(m => ({ s: m[0].toLocaleLowerCase('ru'), n: ruNorm(m[0]) }));
+    const sc = (ws, t) => ws.reduce((x, w) => Math.max(x, ruHit(w, t.n)), 0);
+    const mine = ruWords(entries.map(e => e.m));
+    /* в переводе фразы нашлось одно из значений слова: jogara → «играл»; соседние слова того же значения берём вместе: liga-me → «позвони мне» */
+    let best = null;
+    for (const e of entries) { const ws = ruWords([e.m]); tk.forEach((t, j) => { const s = sc(ws, t); if (s && (!best || s > best.s)) best = { s, j, e }; }); }
+    if (best) {
+      let a = best.j, b = best.j;
+      while (a > 0 && sc(mine, tk[a - 1])) a--;
+      while (b < tk.length - 1 && sc(mine, tk[b + 1])) b++;
+      return { here: tk.slice(a, b + 1).map(t => t.s).join(' '), e: best.e };
+    }
+    /* значений слова в переводе нет: вычёркиваем переводы соседних слов, и если осталось одно-два слова подряд, это и есть нажатое */
+    if (PT_FUNC.has(lower(raw))) return null;
+    const means = others.filter(w => !PT_FUNC.has(lower(w))).map(w => lookup(w).map(e => e.m).concat(webRu(w)));
+    if (means.some(m => !m.length)) return null;
+    const ow = ruWords(means.flat());
+    const rest = tk.map((t, j) => ({ t, j })).filter(x => !RU_STOP.has(x.t.n) && !sc(ow, x.t));
+    if (rest.length && rest.length <= 2 && rest[rest.length - 1].j - rest[0].j === rest.length - 1) return { here: rest.map(x => x.t.s).join(' ') };
+    return null;
+  }
+  async function ctxWeb(raw, ph, box, entries, webP) {
+    const key = 's:' + ph.pt, k = 'В этой фразе · из сети';
+    if (!webMemo[key]) {
+      box.append(anBlock({ k, m: 'Перевожу…' }));
+      try { const r = await mmTranslate(ph.pt); if (r && r.text) { webMemo[key] = r.text; memoSave(); } }
+      catch (e) { box.innerHTML = ''; if (e.quota) box.append(anBlock({ k, m: 'Перевод фразы будет завтра.', g: 'Лимит бесплатных переводов на сегодня кончился.' })); return; }
+    }
+    if (webP) await webP.catch(() => { });
+    const tr = webMemo[key]; box.innerHTML = '';
+    if (!tr) return;
+    const x = ctxMatch(raw, entries, ph.others, tr);
+    /* у слова несколько прочтений (casas — «дома» и «ты женишься»): говорим, какое подошло */
+    const which = x && x.e && /^(Глагол|Форма слова) /.test(x.e.k) && new Set(entries.map(e => e.m)).size > 1 ? `\nЗдесь это ${lower(x.e.k.split(' · ')[0])}.` : '';
+    box.append(anBlock(x ? { k, m: x.here, g: `«${ph.pt}» — ${tr}${which}` } : { k, m: tr, g: `«${ph.pt}»` }));
+  }
   function showWord(raw, ctx, span, root) {
     document.querySelectorAll('.w.sel').forEach(x => x.classList.remove('sel'));
     if (span) span.classList.add('sel');
     const entries = lookup(raw);
     pop.innerHTML = '';
     pop.append(popHead(raw, sayBtn(raw)));
-    const webBox = h('div'), aiBox = h('div');
+    const webBox = h('div'), ctxBox = h('div'), aiBox = h('div');
+    let webP = null;
     if (entries.length) entries.forEach(e => pop.append(anBlock(e)));
     else if (Store.sample) pop.append(anBlock({ k: 'Нет в словаре кота', m: 'Это слово кот пока не знает.', g: 'Спроси Claude или открой толковый словарь Priberam.' }));
-    else showWeb(raw, webBox, entries);
-    pop.append(webBox, aiBox);
+    else webP = showWeb(raw, webBox, entries);
+    pop.append(webBox, ctxBox, aiBox);
+    const ph = !Store.sample && ctx ? ctxPhrase(raw, ctx) : null;
+    if (ph) ctxWeb(raw, ph, ctxBox, entries, webP);
     const isSaved = savedSet().has(lower(raw));
     const saveBtn = h('button', { class: 'btn gold', disabled: isSaved ? true : null, onclick: () => {
       const best = entries[0];
@@ -337,7 +412,7 @@
       acts.append(h('button', { class: 'btn', onclick: async ev => {
         ev.currentTarget.disabled = true; aiBox.innerHTML = ''; aiBox.append(anBlock({ k: 'Claude', m: 'Думаю…' }));
         try {
-          const r = await Store.sample.json(`Ты — репетитор европейского португальского (pt-PT) для русскоязычной ученицы уровня A1–A2, живущей в Лиссабоне. Разбери слово «${raw}» в предложении: «${ctx || raw}». Ответь только JSON-объектом: {"lemma": "начальная форма", "pos": "часть речи по-русски", ${CLAUDE_FORM}, "ru": "перевод в этом контексте", "note": "одно короткое пояснение: особенность pt-PT, устойчивое выражение или отличие от бразильского варианта; или пустая строка"}`, { modelTier: 'quick' });
+          const r = await Store.sample.json(`Ты — репетитор европейского португальского (pt-PT) для русскоязычной ученицы уровня A1–A2, живущей в Лиссабоне. Разбери слово «${raw}» в предложении: «${ctx || raw}». Ответь только JSON-объектом: {"lemma": "начальная форма", "pos": "часть речи по-русски", ${CLAUDE_FORM}, "ru": "перевод в этом предложении", "usual": "обычное значение слова, если в этом предложении оно переводится иначе; иначе пустая строка", "note": "одно короткое пояснение: особенность pt-PT, устойчивое выражение или отличие от бразильского варианта; или пустая строка"}`, { modelTier: 'quick' });
           aiBox.innerHTML = '';
           const e = claudeEntry(r, raw);
           aiBox.append(anBlock(e));
@@ -354,7 +429,7 @@
             { modelTier: 'quick', onText: ({ text }) => { out.querySelector('.m').textContent = text; } });
         } catch (e) { claudeErr(e, aiBox); }
       } }, 'Перевести фразу'));
-    } else if (ctx && ctx !== raw) acts.append(h('button', { class: 'btn', onclick: ev => { ev.currentTarget.disabled = true; phraseWeb(ctx, aiBox); } }, 'Перевести фразу'));
+    } else if (ctx && ctx !== raw && !(ph && ph.whole)) acts.append(h('button', { class: 'btn', onclick: ev => { ev.currentTarget.disabled = true; phraseWeb(ctx, aiBox); } }, 'Перевести фразу'));
     acts.append(h('a', { class: 'btn ghost', href: 'https://dicionario.priberam.org/' + encodeURIComponent(lower(raw)), target: '_blank', rel: 'noopener', html: 'Priberam ' + '↗' }));
     pop.append(acts);
     pop.classList.add('on');
@@ -434,7 +509,7 @@
     ta.value = draft || 'A Alice estava a começar a ficar muito cansada de estar sentada ao lado da irmã, sem nada para fazer.';
     const box = h('div', { class: 'reader' }); sizeBtns(extra, box);
     const info = h('p', { class: 'lead', style: 'font-size:14px' });
-    const setInfo = () => { info.textContent = Store.sample ? 'Слова из словаря кота разберутся сразу. Незнакомые можно спросить у Claude прямо в карточке слова.' : 'Нажми на любое слово. Если кот его не знает, он найдёт его в интернете: перевод — в MyMemory, начальную форму и грамматику — в Викисловаре (CC BY-SA). Найденное запоминается в этом браузере.'; };
+    const setInfo = () => { info.textContent = Store.sample ? 'Слова из словаря кота разберутся сразу. Незнакомые можно спросить у Claude прямо в карточке слова.' : 'Нажми на любое слово. Если кот его не знает, он найдёт его в интернете: перевод — в MyMemory, начальную форму и грамматику — в Викисловаре (CC BY-SA). Ещё кот переводит кусок фразы вокруг слова и показывает, что слово значит именно в ней. Найденное запоминается в этом браузере.'; };
     setInfo(); document.addEventListener('kot:sample', setInfo, { once: true });
     const go = () => {
       const text = ta.value.trim(); try { localStorage.setItem('kot-mytext', ta.value); } catch (e) { }
