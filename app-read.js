@@ -2,7 +2,55 @@
 (() => {
   const A = window.App, { h, ico, say, sayBtn, toast, lower, S, Store, VIDX, conj, open } = A;
   const $ = s => document.querySelector(s);
-  const TFULL = { pres: 'Presente — настоящее время', pps: 'Pretérito Perfeito — законченное прошлое', imp: 'Pretérito Imperfeito — длительное или привычное прошлое' };
+  /* ---------- одна система подписей для форм слова: русское название, португальское в скобках, что значит, пример, кто делает ----------
+     Ею пользуются словарь кота, перевод из сети и Claude, поэтому подпись везде выглядит одинаково. */
+  const TENSE = {
+    inf: ['Инфинитив', 'Infinitivo', 'начальная форма глагола, как в словаре.'],
+    pres: ['Настоящее время', 'Presente', 'что происходит сейчас или бывает обычно. Falo português — я говорю по-португальски.'],
+    pps: ['Прошедшее время, законченное', 'Pretérito Perfeito', 'что случилось и закончилось. Ontem falei com ela — вчера я с ней поговорила.'],
+    imp: ['Прошедшее время, длительное', 'Pretérito Imperfeito', 'как было, что длилось или повторялось. Em criança falava muito — в детстве я много говорила. Ещё им вежливо просят и говорят «бы»: queria um café — я бы хотела кофе, devias descansar — тебе бы отдохнуть.'],
+    mqp: ['Давнопрошедшее время', 'Pretérito Mais-que-perfeito', 'что случилось раньше другого события в прошлом. Quando cheguei, ele já jantara — когда я пришла, он уже поужинал. Так пишут в книгах, а в разговоре говорят tinha + причастие: já tinha jantado.'],
+    fut: ['Будущее время', 'Futuro', 'что будет. Falarei com ela amanhã — поговорю с ней завтра. В разговоре чаще говорят ir + инфинитив: vou falar.'],
+    cond: ['Условное наклонение, «бы»', 'Condicional', 'что было бы. Gostaria de ajudar — я бы хотела помочь. В разговоре вместо него часто говорят прошедшим длительным: gostava de ajudar.'],
+    pconj: ['Сослагательное наклонение, настоящее', 'Presente do Conjuntivo', 'ставится после «хочу, чтобы», «надеюсь, что», «может быть» и «пусть». Espero que gostes — надеюсь, тебе понравится. Talvez chova — может, пойдёт дождь.'],
+    iconj: ['Сослагательное наклонение, прошедшее', 'Pretérito Imperfeito do Conjuntivo', 'ставится после «если бы» и после «чтобы», когда рассказ о прошлом. Se eu tivesse tempo, ia contigo — если бы у меня было время, я бы пошла с тобой.'],
+    fconj: ['Сослагательное наклонение, будущее', 'Futuro do Conjuntivo', 'ставится после «когда» и «если», когда речь о будущем. Quando puderes, liga-me — когда сможешь, позвони мне. По-русски переводится будущим временем.'],
+    imper: ['Повелительное наклонение', 'Imperativo', 'просьба или указание. Fala mais devagar! — говори медленнее!'],
+    nimper: ['Запрет', 'Imperativo negativo', 'просьба чего-то не делать, всегда с não. Não fales tão alto! — не говори так громко!'],
+    infp: ['Инфинитив с лицом', 'Infinitivo pessoal', 'инфинитив с окончанием лица, чаще всего после предлогов. É melhor irmos a pé — нам лучше пойти пешком. Такая форма есть только в португальском.'],
+    ger: ['Деепричастие', 'Gerúndio', '«делая». Falando — говоря. В Португалии вместо estou falando говорят estou a falar.'],
+    part: ['Причастие', 'Particípio', 'форма вроде «сделанный, закрытый». A loja está fechada — магазин закрыт. С ter получается недавнее прошлое: tenho trabalhado muito — в последнее время я много работаю.']
+  };
+  const WHO = ['я (eu)', 'ты (tu)', 'он, она, вы (ele, ela, você)', 'мы (nós)', 'они, вы многим (eles, elas, vocês)', 'вы, по-старинному (vós)'];
+  const WHO_IMP = ['', 'ты (tu)', 'вы, вежливо (você)', 'мы, «давайте» (nós)', 'вы многим (vocês)', 'вы, по-старинному (vós)'];
+  const GN_PART = ['мужской род, единственное число', 'женский род, единственное число', 'мужской род, множественное число', 'женский род, множественное число'];
+  /* причастие глагола из словаря кота, чтобы в подсказке про давнопрошедшее показать живую замену: jogara → tinha jogado */
+  const partOf = inf => { const r = (VIDX.get(lower(inf || '')) || []).find(x => x.t === 'inf'); return r ? conj(r.v).f.part : ''; };
+  /* f = { t: время, p: [лица], gn: род и число }; word — слово из текста; lemma — начальная форма; lru — её перевод */
+  function formText(f, word, lemma, lru) {
+    const T = TENSE[f.t], lines = [];
+    if (!T && lemma && lower(lemma) !== lower(word)) lines.push(`Начальная форма: ${lemma}${lru ? ' — ' + lru : ''}.`);
+    if (T) {
+      let tip = T[2];
+      const pt = f.t === 'mqp' && partOf(lemma);
+      if (pt) tip = tip.replace('говорят tinha + причастие: já tinha jantado', `вместо ${lower(word)} говорят tinha ${pt}`);
+      lines.push(`${T[0]} (${T[1]}) — ${tip}`);
+    }
+    const who = (f.p || []).map(i => (f.t === 'imper' || f.t === 'nimper' ? WHO_IMP : WHO)[i]).filter(Boolean);
+    if (who.length) lines.push('Кто: ' + who.join(' или ') + '.');
+    if (f.gn) lines.push('Род и число: ' + f.gn + '.');
+    return lines.join('\n');
+  }
+  /* подпись, которая уходит в «Мои слова» и на карточку: там нет заголовка, поэтому глагол называем в тексте */
+  const savedGloss = (verb, lemma, lru, g) => (verb && lemma ? `Глагол ${lemma}${lru ? ' — ' + lru : ''}.\n` : '') + g;
+  /* Claude отвечает кодами формы, а подпись собирает кот — тогда она такая же, как у словаря и у перевода из сети */
+  const CLAUDE_FORM = '"tense": "если это глагол — код формы в этом предложении: inf (Infinitivo), pres (Presente), pps (Pretérito Perfeito), imp (Pretérito Imperfeito), mqp (Mais-que-perfeito), fut (Futuro), cond (Condicional), pconj (Presente do Conjuntivo), iconj (Imperfeito do Conjuntivo), fconj (Futuro do Conjuntivo), imper (Imperativo), nimper (Imperativo negativo), infp (Infinitivo pessoal), ger (Gerúndio), part (Particípio); иначе пустая строка", "persons": [номера лиц, к которым относится форма в этом предложении: 0 eu, 1 tu, 2 ele/ela/você, 3 nós, 4 eles/elas/vocês; если лицо по предложению не понять — все подходящие; для инфинитива, деепричастия, причастия и не глаголов — пустой массив], "gn": "для существительного, прилагательного или причастия — род и число полными словами, например «женский род, множественное число»; иначе пустая строка"';
+  function claudeEntry(r, raw) {
+    const t = TENSE[r.tense] ? r.tense : '', lemma = String(r.lemma || '').trim();
+    const f = { t, p: Array.isArray(r.persons) ? r.persons.map(Number).filter(i => i >= 0 && i <= 4) : [], gn: typeof r.gn === 'string' ? r.gn.trim().replace(/\.$/, '') : '' };
+    const g = formText(f, raw, lemma, '');
+    return { k: 'Claude · ' + (t ? 'глагол ' + (lemma || raw) : (r.pos || 'разбор')), m: String(r.ru || ''), g: [g, r.note].filter(Boolean).join('\n'), sg: savedGloss(!!t, lemma, '', g), v: !!t };
+  }
   const PRON = { se: 'себя / -ся (возвратная частица)', me: 'меня, мне', te: 'тебя, тебе', lhe: 'ему, ей, вам', lhes: 'им, вам', o: 'его (объект)', a: 'её (объект)', os: 'их', as: 'их (ж.р.)', nos: 'нас, нам', vos: 'вас', lo: 'его', la: 'её', no: 'его', na: 'её' };
 
   /* словарь из тематических колод: одно слово без артикля → перевод */
@@ -16,12 +64,11 @@
   for (const w of window.BR_PT || []) { const bare = lower(w[0]).replace(/^(o|a|os|as)\s+/, ''); if (!/[\s,]/.test(bare)) BRW.set(bare, w); }
   const known = w => window.GLOSS[w] ? { ru: GLOSS[w][0] } : LEX.get(w) || (VIDX.get(w) ? { ru: VIDX.get(w)[0].v.ru } : null);
 
-  function verbEntry(r) {
-    const v = r.v;
-    if (r.t === 'inf') return { k: 'Глагол · инфинитив', m: `${v.inf} — ${v.ru}`, g: 'Начальная форма глагола.', v: true };
-    if (r.t === 'part') return { k: 'Глагол ' + v.inf, m: v.ru, g: 'Particípio (причастие), ' + ['м.р.', 'ж.р.', 'м.р. мн.ч.', 'ж.р. мн.ч.'][r.g] + '. Пример: feito — сделанный.', v: true };
-    const irr = r.p.some(i => conj(v).x[r.t][i]);
-    return { k: 'Глагол ' + v.inf + (irr ? ' · неправильная форма' : ''), m: v.ru, g: `${TFULL[r.t]}; лицо: ${r.p.map(i => A.PERS[i]).join(' или ')}.`, v: true };
+  function verbEntry(r, word) {
+    const v = r.v, x = conj(v).x;
+    const irr = r.t === 'part' ? x.part : r.t !== 'inf' && r.p.some(i => x[r.t][i]);
+    const g = formText(r.t === 'part' ? { t: 'part', gn: GN_PART[r.g] } : { t: r.t, p: r.p }, word || v.inf, v.inf);
+    return { k: 'Глагол ' + v.inf + (irr ? ' · неправильная форма' : ''), m: v.ru, g, sg: savedGloss(true, v.inf, '', g), v: true };
   }
   function lookup(raw) {
     const w = lower(raw).replace(/^[-'’]+|[-'’]+$/g, '').replace(/’/g, "'");
@@ -30,11 +77,11 @@
     if (g) out.push({ k: 'Словарь кота', m: g[0], g: g[1] });
     const br = BRW.get(w);
     if (br) out.push({ k: 'Бразильский вариант', m: br[1], g: br[4] });
-    for (const r of VIDX.get(w) || []) out.push(verbEntry(r));
+    for (const r of VIDX.get(w) || []) out.push(verbEntry(r, w));
     if (w.includes('-') && !g) {
       const [first, ...rest] = w.split('-');
       const vr = VIDX.get(first) || [];
-      vr.forEach(r => out.push(verbEntry(r)));
+      vr.forEach(r => out.push(verbEntry(r, first)));
       if (!vr.length && known(first)) out.push({ k: 'Слово', m: known(first).ru, g: first });
       for (const p of rest) {
         if (PRON[p]) out.push({ k: 'Местоимение -' + p, m: PRON[p], g: 'В Португалии безударное местоимение ставится после глагола через дефис: chama-se, dá-me, comeu-o.' });
@@ -43,15 +90,18 @@
     }
     const lx = LEX.get(w);
     if (lx && !br && !out.some(e => e.m === lx.ru)) out.push({ k: 'Из темы «' + lx.topic + '»', m: lx.ru, g: lx.pt });
-    if (!out.length) {
-      const tries = [];
-      if (w.endsWith('ões') || w.endsWith('ães')) tries.push([w.slice(0, -3) + 'ão', 'мн. число от']);
-      if (w.endsWith('es')) tries.push([w.slice(0, -2), 'мн. число от']);
-      if (w.endsWith('s')) tries.push([w.slice(0, -1), 'мн. число от']);
-      if (w.endsWith('as')) tries.push([w.slice(0, -2) + 'o', 'ж.р. мн.ч. от']);
-      if (w.endsWith('a')) tries.push([w.slice(0, -1) + 'o', 'ж.р. от']);
-      for (const [base, how] of tries) { const k = known(base); if (k) { out.push({ k: 'Форма слова', m: k.ru, g: `${how} «${base}»` }); break; } }
-      if (/(z?inh[oa]s?)$/.test(w)) out.push({ k: 'Уменьшительная форма', m: 'суффикс -inho / -inha', g: 'Ласкательное: gatinho — котик, pouquinho — чуточку.' });
+    /* мн. число и женский род от слов из словаря: casas → casa, novas → novo. Рядом с глаголом тоже ищем: casas — и «дома», и «ты женишься».
+       Начальную форму берём только среди существительных и прилагательных, иначе falares превратилось бы в «мн. число от falar» */
+    if (!out.some(e => !e.v)) {
+      const tries = [], noun = b => GLOSS[b] ? { ru: GLOSS[b][0] } : LEX.get(b);
+      const PL = 'множественное число';
+      if (w.endsWith('ões') || w.endsWith('ães')) tries.push([w.slice(0, -3) + 'ão', PL]);
+      if (w.endsWith('es')) tries.push([w.slice(0, -2), PL]);
+      if (w.endsWith('s')) tries.push([w.slice(0, -1), PL]);
+      if (w.endsWith('as')) tries.push([w.slice(0, -2) + 'o', 'женский род, ' + PL]);
+      if (w.endsWith('a')) tries.push([w.slice(0, -1) + 'o', 'женский род']);
+      for (const [base, gn] of tries) { const k = noun(base); if (k) { const g = formText({ gn }, w, base, k.ru); out.unshift({ k: 'Форма слова ' + base, m: k.ru, g, sg: g }); break; } }
+      if (!out.length && /(z?inh[oa]s?)$/.test(w)) out.push({ k: 'Уменьшительная форма', m: 'суффикс -inho / -inha', g: 'Ласкательное: gatinho — котик, pouquinho — чуточку.' });
     }
     return out;
   }
@@ -102,20 +152,58 @@
   }
   /* ---------- перевод из сети: когда кот слово не знает, а Claude рядом нет ----------
      MyMemory даёт русский перевод, английский Викисловарь — начальную форму и грамматику. Ответы копятся в браузере. */
-  const WEB_KEY = 'kot-web';
-  let webMemo = {}; try { webMemo = JSON.parse(localStorage.getItem(WEB_KEY) || '{}'); } catch (e) { }
+  const WEB_KEY = 'kot-web2';   /* kot-web — прежний вид записей, без разбора форм; он больше не нужен */
+  let webMemo = {}; try { localStorage.removeItem('kot-web'); webMemo = JSON.parse(localStorage.getItem(WEB_KEY) || '{}'); } catch (e) { }
   function memoSave() {
     const keys = Object.keys(webMemo); if (keys.length > 3000) keys.slice(0, 500).forEach(k => delete webMemo[k]);
     try { localStorage.setItem(WEB_KEY, JSON.stringify(webMemo)); } catch (e) { }
   }
   const POS_RU = { Verb: 'глагол', Noun: 'существительное', Adjective: 'прилагательное', Adverb: 'наречие', Preposition: 'предлог', Pronoun: 'местоимение', Conjunction: 'союз', Article: 'артикль', Determiner: 'определитель', Contraction: 'слияние', Interjection: 'междометие', Numeral: 'числительное', Participle: 'причастие', 'Proper noun': 'имя собственное' };
-  const GRAM = [['present indicative', 'Presente'], ['preterite indicative', 'Pretérito Perfeito'], ['imperfect indicative', 'Imperfeito'], ['pluperfect indicative', 'Mais-que-perfeito'],
-    ['future indicative', 'Futuro'], ['conditional', 'Condicional'], ['present subjunctive', 'Presente do Conjuntivo'], ['imperfect subjunctive', 'Imperfeito do Conjuntivo'],
-    ['future subjunctive', 'Futuro do Conjuntivo'], ['negative imperative', 'Imperativo с não'], ['affirmative imperative', 'Imperativo'], ['imperative', 'Imperativo'],
-    ['personal infinitive', 'Infinitivo pessoal'], ['gerund', 'Gerúndio'], ['past participle', 'Particípio'], ['first', '1-е'], ['second', '2-е'], ['third', '3-е'], ['-person', ' лицо'],
-    ['singular', 'ед. ч.'], ['plural', 'мн. ч.'], ['masculine', 'м. р.'], ['feminine', 'ж. р.'], ['diminutive', 'уменьшительное'], ['augmentative', 'увеличительное'], ['superlative', 'превосходная степень']];
-  const GRAM_HINT = /person|singular|plural|participle|infinitive|gerund|imperative|feminine|masculine|diminutive|augmentative|superlative/i;
-  const gramRu = s => GRAM.reduce((t, [en, ru]) => t.split(en).join(ru), s.toLowerCase()).replace(/\//g, ' и ').replace(/\s+/g, ' ').trim();
+  /* разбор английских пометок Викисловаря: «first/third-person singular pluperfect indicative of jogar» → { t: 'mqp', p: [0, 2] } */
+  const FORM_HINT = /person|singular|plural|participle|infinitive|gerund|imperative|feminine|masculine|diminutive|augmentative|superlative/i;
+  const TENSE_EN = [['pluperfect', ['mqp']], ['preterite', ['pps']], ['imperfect subjunctive', ['iconj']], ['imperfect', ['imp']],
+    ['present indicative/subjunctive', ['pres', 'pconj']], ['present subjunctive', ['pconj']], ['present', ['pres']], ['future subjunctive', ['fconj']], ['future', ['fut']],
+    ['conditional', ['cond']], ['negative imperative', ['nimper']], ['imperative', ['imper']], ['personal infinitive', ['infp']], ['gerund', ['ger']], ['participle', ['part']], ['infinitive', ['inf']]];
+  function personsEn(d) {
+    const m = d.match(/((?:first|second|third)(?:\/(?:first|second|third))*)-person (singular|plural)/);
+    if (!m) return [];
+    const map = m[2] === 'plural' ? { first: 3, second: 5, third: 4 } : { first: 0, second: 1, third: 2 };
+    return m[1].split('/').map(x => map[x]);
+  }
+  function gnEn(d) {
+    const g = /masculine\/feminine|feminine\/masculine/.test(d) ? 'мужской и женский род' : /feminine/.test(d) ? 'женский род' : /masculine/.test(d) ? 'мужской род' : '';
+    const n = /plural/.test(d) ? 'множественное число' : /singular/.test(d) ? 'единственное число' : '';
+    const x = /diminutive/.test(d) ? 'уменьшительная форма' : /augmentative/.test(d) ? 'увеличительная форма' : /superlative/.test(d) ? 'превосходная степень' : '';
+    return [x, g, n].filter(Boolean).join(', ');
+  }
+  function descEn(d) {
+    d = d.toLowerCase();
+    const hit = TENSE_EN.find(([en]) => d.includes(en));
+    if (hit) return hit[1].map(t => t === 'part' ? { t, gn: gnEn(d) || GN_PART[0] } : { t, p: t === 'inf' || t === 'ger' ? [] : personsEn(d) });
+    const gn = gnEn(d);
+    return gn ? [{ gn }] : [];
+  }
+  /* все прочтения слова: у fala — «говорит» и «говори!», у casas — «дома» и «ты женишься» */
+  function readWikt(list, r) {
+    const en = [], seen = new Set();
+    const add = (lemma, pos, desc) => {
+      for (const f of descEn(desc)) {
+        const key = [lemma, f.t, (f.p || []).join(), f.gn].join('|');
+        if (!seen.has(key)) { seen.add(key); r.rd.push(Object.assign({ lemma, pos: POS_RU[pos] || '' }, f)); }
+      }
+    };
+    for (const e of list || []) for (const d of e.definitions || []) {
+      const t = String(d.definition || '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/[ \t]+/g, ' ').trim(); if (!t) continue;
+      const lines = t.split('\n').map(s => s.trim()).filter(Boolean), head = lines[0];
+      let m;
+      if ((m = head.match(/^inflection of ([\p{L}-]+):?$/u))) { lines.slice(1).forEach(l => add(m[1], e.partOfSpeech, l)); continue; }
+      if ((m = head.match(/^(.+?) of ([\p{L}-]+)/u)) && FORM_HINT.test(m[1])) { add(m[2], e.partOfSpeech, m[1]); continue; }
+      if (/\b(?:form|spelling) of\b/i.test(head)) continue;                       /* «другое написание», «форма перед местоимением» */
+      if (personsEn(head.toLowerCase()).length || /^(?:gerund|past participle|personal infinitive)\b/i.test(head)) continue;   /* строки-повторы из «inflection of» */
+      if (en.length < 2) { en.push(head.replace(/\s*\([^)]*\)/g, '')); r.pos = r.pos || POS_RU[e.partOfSpeech] || ''; }
+    }
+    if (en.length) r.en = [...new Set(en.join('; ').split(/[;,]\s*/).map(s => s.trim()).filter(Boolean))].slice(0, 4).join(', ');
+  }
   async function getJSON(url) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
     try { const r = await fetch(url, { signal: ac.signal }); return r.ok ? await r.json() : null; } finally { clearTimeout(t); }
@@ -126,53 +214,96 @@
     if (j && (+j.responseStatus === 429 || /MYMEMORY WARNING/i.test(text))) throw Object.assign(new Error('quota'), { quota: true });
     return j ? { text, matches: j.matches || [] } : null;
   }
+  /* в памяти MyMemory много случайных переводов от анонимов: выше ставим машинный перевод и Википедию,
+     остальное — только если лучше ничего нет; и только короткие чисто русские варианты */
+  function bestRu({ text, matches }) {
+    const rank = m => m['created-by'] === 'MT!' ? 3 : m['created-by'] === 'Wikipedia' || +m.quality >= 70 ? 2 : 1;
+    const list = [...matches.filter(m => m.match >= .85).map(m => ({ t: m.translation, s: rank(m) })), { t: text, s: 1 }]
+      .map(x => ({ t: String(x.t || '').trim().toLocaleLowerCase('ru'), s: x.s })).filter(x => /^[а-яё][а-яё\s,()-]*$/i.test(x.t) && x.t.length < 30)
+      .sort((a, b) => b.s - a.s);
+    return [...new Set(list.filter((x, i) => i === 0 || x.s >= 2).map(x => x.t))].slice(0, 3).join(', ');
+  }
   async function webWord(raw) {
     const w = lower(raw);
     if (webMemo[w]) return webMemo[w];
     const [mm, wk] = await Promise.allSettled([mmTranslate(raw), getJSON('https://en.wiktionary.org/api/rest_v1/page/definition/' + encodeURIComponent(w))]);
-    const r = {};
+    const r = { v: 2, rd: [], lru: {} };
     if (mm.status === 'rejected' && mm.reason && mm.reason.quota) r.quota = true;
-    if (mm.status === 'fulfilled' && mm.value) {
-      /* в памяти MyMemory много случайных переводов от анонимов: выше ставим машинный перевод и Википедию,
-         остальное — только если лучше ничего нет; и только короткие чисто русские варианты */
-      const { text, matches } = mm.value, rank = m => m['created-by'] === 'MT!' ? 3 : m['created-by'] === 'Wikipedia' || +m.quality >= 70 ? 2 : 1;
-      const list = [...matches.filter(m => m.match >= .85).map(m => ({ t: m.translation, s: rank(m) })), { t: text, s: 1 }]
-        .map(x => ({ t: String(x.t || '').trim().toLocaleLowerCase('ru'), s: x.s })).filter(x => /^[а-яё][а-яё\s,()-]*$/i.test(x.t) && x.t.length < 30)
-        .sort((a, b) => b.s - a.s);
-      r.ru = [...new Set(list.filter((x, i) => i === 0 || x.s >= 2).map(x => x.t))].slice(0, 3).join(', ');
+    if (mm.status === 'fulfilled' && mm.value) r.ru = bestRu(mm.value);
+    readWikt(wk.status === 'fulfilled' && wk.value && wk.value.pt, r);
+    /* у глагольной формы MyMemory часто путает время (jogara → «сыграет»), поэтому для глагола переводим начальную форму */
+    const need = [...new Set(r.rd.map(x => x.lemma))].filter(l => lower(l) !== w && !known(lower(l))).slice(0, 2);
+    for (const l of need) {
+      if (r.quota) break;
+      try { const t = await mmTranslate(l), ru = t && bestRu(t); if (ru) r.lru[l] = ru; } catch (e) { if (e.quota) r.quota = true; }
     }
-    const en = [];
-    for (const e of (wk.status === 'fulfilled' && wk.value && wk.value.pt) || []) for (const d of e.definitions || []) {
-      const t = String(d.definition || '').replace(/<[^>]+>/g, '').trim(); if (!t) continue;
-      const f = t.match(/^(.+?) of ([\p{L}-]+)/u);
-      if (f && GRAM_HINT.test(f[1])) { if (!r.form) Object.assign(r, { lemma: f[2], form: gramRu(f[1]), pos: POS_RU[e.partOfSpeech] || '' }); }
-      else if (en.length < 2) { en.push(t.replace(/\s*\([^)]*\)/g, '')); r.pos = r.pos || POS_RU[e.partOfSpeech] || ''; }
-    }
-    if (en.length) r.en = [...new Set(en.join('; ').split(/[;,]\s*/).filter(Boolean))].slice(0, 4).join(', ');
-    if (!r.quota && (r.ru || r.form || r.en)) { webMemo[w] = r; memoSave(); }
+    if (!r.quota && (r.ru || r.rd.length || r.en)) { webMemo[w] = r; memoSave(); }
     return r;
   }
-  /* разбор из сети в виде записи словаря: перевод, «от comer: 3-е лицо ед. ч. Pretérito Perfeito» */
-  function webEntry(raw, r) {
-    const lemma = r.lemma && lower(r.lemma) !== lower(raw) ? r.lemma : '', lk = lemma && known(lower(lemma));
-    const from = lemma ? `от ${lemma}${lk ? ' — ' + lk.ru : ''}${r.form ? ': ' + r.form : ''}` : r.form;
-    const m = r.ru || (lk && lk.ru) || r.en || '';
-    return { k: (r.pos ? r.pos + ' · ' : '') + (r.ru ? 'из сети' : 'Викисловарь'), m, g: [from, r.en && m !== r.en ? 'англ.: ' + r.en : '', r.quota ? 'Лимит русских переводов на сегодня кончился, завтра снова заработает.' : ''].filter(Boolean).join('. ') };
+  /* разбор из сети в виде записей словаря, в том же виде, что у словаря кота */
+  function webEntries(raw, r) {
+    const out = [], lruOf = l => { const k = known(lower(l)); return (k && k.ru) || (r.lru || {})[l] || ''; };
+    const rds = (r.rd || []).map(x => {
+      if (x.t) return x;
+      const pr = (VIDX.get(lower(x.lemma)) || []).find(y => y.t === 'part');   /* feitas → «feminine plural of feito» → причастие от fazer */
+      return pr ? Object.assign({}, x, { lemma: pr.v.inf, t: 'part' }) : x;
+    });
+    /* первыми — прочтения со знакомой коту начальной формой, потом формы существительных и прилагательных (melhores — «лучшие»), потом глагольные */
+    const rank = x => (known(lower(x.lemma)) ? 0 : 2) + (x.t ? 1 : 0);
+    rds.sort((a, b) => rank(a) - rank(b));
+    for (const x of rds.slice(0, 3)) {
+      const verb = !!x.t, lru = lruOf(x.lemma);
+      const m = verb ? lru || r.ru || r.en || '' : r.ru || lru || r.en || '';
+      const g = formText(x, raw, x.lemma, verb ? '' : lru);
+      out.push({ k: (verb ? 'Глагол ' : 'Форма слова ') + x.lemma + ' · из сети', m, g, sg: savedGloss(verb, x.lemma, '', g), v: verb });
+    }
+    if (r.en && rds.length) out.push({ k: (r.pos || 'слово') + ' · ещё значение', m: r.en, g: 'По-английски, из Викисловаря.' });
+    else if (!rds.length && (r.ru || r.en)) out.push({ k: (r.pos ? r.pos + ' · ' : '') + 'из сети', m: r.ru || r.en, g: r.ru && r.en ? 'По-английски: ' + r.en + '.' : '' });
+    const last = out[out.length - 1];
+    if (r.quota && last) last.g = [last.g, 'Лимит русских переводов на сегодня кончился, завтра снова заработает.'].filter(Boolean).join('\n');
+    return out;
   }
   async function showWeb(raw, box, entries) {
     box.append(anBlock({ k: 'Ищу в сети', m: '…' }));
     let r = {}; try { r = await webWord(raw); } catch (e) { }
     box.innerHTML = '';
-    if (!r.ru && !r.form && !r.en) {
+    const es = webEntries(raw, r);
+    if (!es.length) {
       box.append(anBlock({ k: 'Перевод не нашёлся', m: r.quota ? 'Лимит бесплатных переводов на сегодня кончился.' : 'Ни у кота, ни в сети.', g: r.quota ? 'Завтра снова заработает. Пока можно открыть Priberam.' : 'Проверь интернет или открой толковый словарь Priberam.' }));
       return;
     }
-    const e = webEntry(raw, r);
-    box.append(anBlock(e));
-    entries.unshift(e);
+    es.forEach(e => box.append(anBlock(e)));
+    entries.unshift(...es);
     const sw = S.words.find(x => lower(x.w) === lower(raw));
-    if (sw && !sw.ru) { sw.ru = e.m; sw.g = e.g; Store.save('words'); }
+    if (sw && !sw.ru) { sw.ru = es[0].m; sw.g = es[0].sg || es[0].g; sw.gv = 2; Store.save('words'); }
   }
+  /* Викисловарь не любит частых запросов подряд, поэтому между словами из сети — короткая пауза */
+  const nap = ms => new Promise(r => setTimeout(r, ms));
+  async function webFresh(w) { const cached = !!webMemo[lower(w)], r = await webWord(w); if (!cached) await nap(700); return webEntries(w, r); }
+  /* подписи в «Моих словах», сохранённые до единой системы («1-е и 3-е лицо ед. ч.», «; лицо: eu…»), переписываем по-новому */
+  const OLD_WEB = /^от [\p{L}-]+|\d-е лицо|ед\. ч\.|мн\. ч\./u;
+  const OLD_G = new RegExp(OLD_WEB.source + '|; лицо: |^Начальная форма глагола|^Particípio \\(причастие\\)|^(?:мн\\. число|ж\\.р\\.(?: мн\\.ч\\.)?) от «|^[\\p{L}-]+ · ', 'u');
+  const isOld = sw => sw.g && sw.gv !== 2 && OLD_G.test(sw.g);
+  function upgradeLocal() {
+    let n = 0;
+    for (const sw of S.words) if (isOld(sw)) { const e = lookup(sw.w).find(x => x.sg); if (e) { sw.g = e.sg; sw.gv = 2; n++; } }
+    if (n) Store.save('words');
+  }
+  let upgrading = false;
+  async function upgradeWeb(redraw) {
+    const old = Store.sample || upgrading ? [] : S.words.filter(sw => isOld(sw) && OLD_WEB.test(sw.g)).slice(0, 15);
+    if (!old.length) return;
+    upgrading = true; let n = 0;
+    for (const sw of old) {
+      try {
+        const [e] = await webFresh(sw.w);
+        if (e) { if (/^от /.test(sw.g)) sw.ru = e.m; sw.g = e.sg || e.g; sw.gv = 2; n++; }   /* у старых записей из сети перевод формы бывал с чужим временем */
+      } catch (e) { }
+    }
+    upgrading = false;
+    if (n) { Store.save('words'); redraw(); }
+  }
+  setTimeout(upgradeLocal, 1500);
   async function phraseWeb(ctx, box) {
     const key = 's:' + ctx, out = anBlock({ k: 'Перевод фразы · из сети', m: webMemo[key] || 'Перевожу…' });
     box.innerHTML = ''; box.append(out);
@@ -197,7 +328,7 @@
     const isSaved = savedSet().has(lower(raw));
     const saveBtn = h('button', { class: 'btn gold', disabled: isSaved ? true : null, onclick: () => {
       const best = entries[0];
-      S.words.unshift({ w: raw, ru: best ? best.m : '', g: best ? best.g || '' : '', ctx, at: Date.now() });
+      S.words.unshift({ w: raw, ru: best ? best.m : '', g: best ? ('sg' in best ? best.sg : best.g) || '' : '', gv: 2, ctx, at: Date.now() });
       Store.save('words'); saveBtn.disabled = true; saveBtn.textContent = 'Сохранено ✓';
       if (root) markSaved(root); toast('Слово в «Моих словах»');
     } }, isSaved ? 'Уже в моих словах' : 'В мои слова');
@@ -206,12 +337,13 @@
       acts.append(h('button', { class: 'btn', onclick: async ev => {
         ev.currentTarget.disabled = true; aiBox.innerHTML = ''; aiBox.append(anBlock({ k: 'Claude', m: 'Думаю…' }));
         try {
-          const r = await Store.sample.json(`Ты — репетитор европейского португальского (pt-PT) для русскоязычной ученицы уровня A1–A2, живущей в Лиссабоне. Разбери слово «${raw}» в предложении: «${ctx || raw}». Ответь только JSON-объектом: {"lemma": "начальная форма", "pos": "часть речи по-русски", "form": "грамматическая форма по-русски (время, лицо, число, род) или пустая строка", "ru": "перевод в этом контексте", "note": "одно короткое пояснение: особенность pt-PT, устойчивое выражение или отличие от бразильского варианта; или пустая строка"}`, { modelTier: 'quick' });
+          const r = await Store.sample.json(`Ты — репетитор европейского португальского (pt-PT) для русскоязычной ученицы уровня A1–A2, живущей в Лиссабоне. Разбери слово «${raw}» в предложении: «${ctx || raw}». Ответь только JSON-объектом: {"lemma": "начальная форма", "pos": "часть речи по-русски", ${CLAUDE_FORM}, "ru": "перевод в этом контексте", "note": "одно короткое пояснение: особенность pt-PT, устойчивое выражение или отличие от бразильского варианта; или пустая строка"}`, { modelTier: 'quick' });
           aiBox.innerHTML = '';
-          aiBox.append(anBlock({ k: 'Claude · ' + (r.pos || 'разбор'), m: (r.ru || '') + (r.lemma && lower(r.lemma) !== lower(raw) ? ` (от ${r.lemma})` : ''), g: [r.form, r.note].filter(Boolean).join('. ') }));
+          const e = claudeEntry(r, raw);
+          aiBox.append(anBlock(e));
           const sw = S.words.find(x => lower(x.w) === lower(raw));
-          if (sw && (!sw.ru || !entries.length)) { sw.ru = r.ru || sw.ru; sw.g = [r.lemma, r.form].filter(Boolean).join(' · '); Store.save('words'); }
-          entries.unshift({ k: 'Claude', m: r.ru || '', g: [r.lemma, r.form].filter(Boolean).join(' · ') });
+          if (sw && (!sw.ru || !entries.length)) { sw.ru = e.m || sw.ru; sw.g = e.sg; sw.gv = 2; Store.save('words'); }
+          entries.unshift(e);
         } catch (e) { claudeErr(e, aiBox); }
       } }, 'Спросить Claude'));
       if (ctx && ctx !== raw) acts.append(h('button', { class: 'btn', onclick: async ev => {
@@ -354,8 +486,8 @@
       if (Store.sample && missing.length) row.append(h('button', { class: 'btn', onclick: async ev => {
         ev.currentTarget.disabled = true; ev.currentTarget.textContent = 'Claude думает…';
         try {
-          const r = await Store.sample.json('Ты — репетитор европейского португальского (pt-PT). Для каждого слова дай перевод на русский в данном контексте и короткую грамматическую пометку (начальная форма, время или род). Ответь только JSON-массивом [{"w": "слово как дано", "ru": "перевод", "g": "пометка"}] в том же порядке. Слова: ' + JSON.stringify(missing.slice(0, 40).map(x => ({ w: x.w, ctx: x.ctx || '' }))), { modelTier: 'quick' });
-          if (Array.isArray(r)) for (const it of r) { const sw = S.words.find(x => lower(x.w) === lower(String(it.w || ''))); if (sw && it.ru) { sw.ru = String(it.ru); sw.g = String(it.g || ''); } }
+          const r = await Store.sample.json('Ты — репетитор европейского португальского (pt-PT). Для каждого слова дай перевод на русский в данном контексте и разбор формы. Ответь только JSON-массивом [{"w": "слово как дано", "ru": "перевод", "lemma": "начальная форма", ' + CLAUDE_FORM + '}] в том же порядке. Слова: ' + JSON.stringify(missing.slice(0, 40).map(x => ({ w: x.w, ctx: x.ctx || '' }))), { modelTier: 'quick' });
+          if (Array.isArray(r)) for (const it of r) { const sw = S.words.find(x => lower(x.w) === lower(String(it.w || ''))); if (sw && it.ru) { sw.ru = String(it.ru); sw.g = claudeEntry(it, sw.w).sg; sw.gv = 2; } }
           Store.save('words'); toast('Переводы добавлены');
         } catch (e) { toast(e && e.code === 'rate_limited' ? 'Слишком много запросов, попробуй позже' : 'Claude сейчас не ответил'); }
         draw();
@@ -365,7 +497,7 @@
         let done = 0;
         for (const sw of missing.slice(0, 40)) {
           b.textContent = `Ищу в сети… ${done + 1} из ${Math.min(missing.length, 40)}`;
-          try { const r = await webWord(sw.w); if (r.ru || r.form || r.en) { const e = webEntry(sw.w, r); sw.ru = e.m; sw.g = e.g; done++; } } catch (e) { }
+          try { const [e] = await webFresh(sw.w); if (e) { sw.ru = e.m; sw.g = e.sg || e.g; sw.gv = 2; done++; } } catch (e) { }
         }
         Store.save('words'); toast(done ? `Нашлись переводы: ${done}` :'Перевести не получилось. Проверь интернет.');
         draw();
@@ -379,7 +511,9 @@
         h('button', { class: 'say sm', 'aria-label': 'Удалить', html: ico('x'), onclick: () => { S.words.splice(i, 1); Store.save('words'); draw(); } }))));
       w.append(list);
     };
+    upgradeLocal();
     draw();
+    upgradeWeb(draw);
   });
 
   /* ---------- задание дня ---------- */

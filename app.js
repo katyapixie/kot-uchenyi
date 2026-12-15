@@ -424,7 +424,7 @@
     } else {
       if (c.mk && !c.formula) box.append(h('div', { class: 'fzl' }, fusesOf(c.mk).join(' · ')));
       if (c.ex) box.append(h('div', { class: 'ex', style: 'display:flex;gap:10px;align-items:flex-start' }, h('div', { style: 'flex:1' }, c.ex, c.exRu ? h('i', null, c.exRu) : null), sayBtn(c.ex, true)));
-      if (c.note) box.append(h('div', { class: 'note' }, c.note));
+      if (c.note) box.append(h('div', { class: 'note', style: c.note.includes('\n') ? 'white-space:pre-line' : null }, c.note));
     }
     return box;
   }
