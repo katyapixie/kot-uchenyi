@@ -153,7 +153,7 @@
     else if (c !== 'cancelled') box.append(anBlock({ k: 'Claude', m: 'Не получилось получить ответ.', g: 'Попробуй ещё раз чуть позже.' }));
   }
   /* ---------- перевод из сети: когда кот слово не знает, а Claude рядом нет ----------
-     MyMemory даёт русский перевод, английский Викисловарь — начальную форму и грамматику. Ответы копятся в браузере. */
+     Google Переводчик (а если он не ответил — MyMemory) даёт русский перевод, английский Викисловарь — начальную форму и грамматику. Ответы копятся в браузере. */
   const WEB_KEY = 'kot-web2';   /* kot-web — прежний вид записей, без разбора форм; он больше не нужен */
   let webMemo = {}; try { localStorage.removeItem('kot-web'); webMemo = JSON.parse(localStorage.getItem(WEB_KEY) || '{}'); } catch (e) { }
   function memoSave() {
@@ -216,6 +216,17 @@
     if (j && (+j.responseStatus === 429 || /MYMEMORY WARNING/i.test(text))) throw Object.assign(new Error('quota'), { quota: true });
     return j ? { text, matches: j.matches || [] } : null;
   }
+  /* Google Переводчик через тот же адрес, что у перевода страниц в браузере: без ключа и без дневного лимита.
+     Адрес неофициальный, поэтому если Google не ответил, переводит MyMemory (5000 символов в день) */
+  async function gTranslate(q) {
+    const j = await getJSON('https://translate.googleapis.com/translate_a/single?client=gtx&sl=pt&tl=ru&dt=t&q=' + encodeURIComponent(q));
+    const text = j && Array.isArray(j[0]) ? j[0].map(s => (s && s[0]) || '').join('').trim() : '';
+    return text ? { text, matches: [] } : null;
+  }
+  async function trWeb(q) {
+    try { const g = await gTranslate(q); if (g) return g; } catch (e) { }
+    return mmTranslate(q);
+  }
   /* в памяти MyMemory много случайных переводов от анонимов: выше ставим машинный перевод и Википедию,
      остальное — только если лучше ничего нет; и только короткие чисто русские варианты */
   function bestRu({ text, matches }) {
@@ -228,16 +239,16 @@
   async function webWord(raw) {
     const w = lower(raw);
     if (webMemo[w]) return webMemo[w];
-    const [mm, wk] = await Promise.allSettled([mmTranslate(raw), getJSON('https://en.wiktionary.org/api/rest_v1/page/definition/' + encodeURIComponent(w))]);
+    const [mm, wk] = await Promise.allSettled([trWeb(raw), getJSON('https://en.wiktionary.org/api/rest_v1/page/definition/' + encodeURIComponent(w))]);
     const r = { v: 2, rd: [], lru: {} };
     if (mm.status === 'rejected' && mm.reason && mm.reason.quota) r.quota = true;
     if (mm.status === 'fulfilled' && mm.value) r.ru = bestRu(mm.value);
     readWikt(wk.status === 'fulfilled' && wk.value && wk.value.pt, r);
-    /* у глагольной формы MyMemory часто путает время (jogara → «сыграет»), поэтому для глагола переводим начальную форму */
+    /* у глагольной формы переводчик часто путает время (jogara → «сыграет»), поэтому для глагола переводим начальную форму */
     const need = [...new Set(r.rd.map(x => x.lemma))].filter(l => lower(l) !== w && !known(lower(l))).slice(0, 2);
     for (const l of need) {
       if (r.quota) break;
-      try { const t = await mmTranslate(l), ru = t && bestRu(t); if (ru) r.lru[l] = ru; } catch (e) { if (e.quota) r.quota = true; }
+      try { const t = await trWeb(l), ru = t && bestRu(t); if (ru) r.lru[l] = ru; } catch (e) { if (e.quota) r.quota = true; }
     }
     if (!r.quota && (r.ru || r.rd.length || r.en)) { webMemo[w] = r; memoSave(); }
     return r;
@@ -311,7 +322,7 @@
     box.innerHTML = ''; box.append(out);
     if (webMemo[key]) return;
     try {
-      const r = await mmTranslate(ctx.slice(0, 480));
+      const r = await trWeb(ctx.slice(0, 480));
       if (!r || !r.text) throw new Error('empty');
       out.querySelector('.m').textContent = webMemo[key] = r.text; memoSave();
     } catch (e) { out.querySelector('.m').textContent = e.quota ? 'Лимит бесплатных переводов на сегодня кончился, завтра снова заработает.' : 'Не получилось перевести. Проверь интернет.'; }
@@ -375,7 +386,7 @@
     const key = 's:' + ph.pt, k = 'В этой фразе · из сети';
     if (!webMemo[key]) {
       box.append(anBlock({ k, m: 'Перевожу…' }));
-      try { const r = await mmTranslate(ph.pt); if (r && r.text) { webMemo[key] = r.text; memoSave(); } }
+      try { const r = await trWeb(ph.pt); if (r && r.text) { webMemo[key] = r.text; memoSave(); } }
       catch (e) { box.innerHTML = ''; if (e.quota) box.append(anBlock({ k, m: 'Перевод фразы будет завтра.', g: 'Лимит бесплатных переводов на сегодня кончился.' })); return; }
     }
     if (webP) await webP.catch(() => { });
@@ -501,6 +512,40 @@
     });
   }
 
+  /* ---------- текст с фото: печатный текст распознаёт сам браузер (Tesseract.js с португальским словарём) ----------
+     Фото никуда не уходит. Библиотека и словарь скачиваются при первом фото и дальше лежат в браузере. */
+  const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js';
+  let tessP = null;
+  const loadTess = () => tessP || (tessP = new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = TESS;
+    s.onload = () => ok(window.Tesseract); s.onerror = () => { tessP = null; s.remove(); no(new Error('load')); };
+    document.head.append(s);
+  }));
+  /* фото с телефона огромные: уменьшаем до 2400 точек по длинной стороне, так распознаётся быстрее, а буквы остаются крупными */
+  async function shrink(file) {
+    const bm = await createImageBitmap(file), k = Math.min(1, 2400 / Math.max(bm.width, bm.height)), c = document.createElement('canvas');
+    c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+    c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height); if (bm.close) bm.close();
+    return c;
+  }
+  /* строки склеиваем в абзацы, перенос по слогам убираем: pala-/vra → palavra, а chama-/se остаётся chama-se.
+     Распознавание считает абзацем любую короткую строку, поэтому новый абзац начинаем только после конца предложения */
+  const CLITIC = /^(?:se|me|te|lhes?|[oa]s?|nos|vos|l[oa]s?|n[oa]s?)(?!\p{L})/u;
+  function ocrClean(t) {
+    const out = [];
+    for (const raw of t.replace(/\r/g, '').split(/\n\s*\n/)) {
+      const p = raw.trim(); if (!p) continue;
+      if (out.length && !/[.!?…»"”:]$/.test(out[out.length - 1])) out[out.length - 1] += '\n' + p; else out.push(p);
+    }
+    return out.map(p => p.replace(/-\n(\S+)/g, (m, nx) => (CLITIC.test(nx) ? '-' : '') + nx).replace(/\s*\n\s*/g, ' ').replace(/[ \t]{2,}/g, ' ')).join('\n\n');
+  }
+  async function photoText(file, onProgress) {
+    const T = await loadTess();
+    const worker = await T.createWorker('por', 1, { logger: m => { if (m.status === 'recognizing text') onProgress(Math.round(m.progress * 100)); } });
+    try { const { data } = await worker.recognize(await shrink(file)); return ocrClean(data.text || ''); }
+    finally { worker.terminate(); }
+  }
+
   /* ---------- мой текст ---------- */
   A.openMyText = book => open('Мой текст', (w, extra) => {
     const bk = book && book.title ? book : null;
@@ -509,17 +554,27 @@
     ta.value = draft || 'A Alice estava a começar a ficar muito cansada de estar sentada ao lado da irmã, sem nada para fazer.';
     const box = h('div', { class: 'reader' }); sizeBtns(extra, box);
     const info = h('p', { class: 'lead', style: 'font-size:14px' });
-    const setInfo = () => { info.textContent = Store.sample ? 'Слова из словаря кота разберутся сразу. Незнакомые можно спросить у Claude прямо в карточке слова.' : 'Нажми на любое слово. Если кот его не знает, он найдёт его в интернете: перевод — в MyMemory, начальную форму и грамматику — в Викисловаре (CC BY-SA). Ещё кот переводит кусок фразы вокруг слова и показывает, что слово значит именно в ней. Найденное запоминается в этом браузере.'; };
+    const setInfo = () => { info.textContent = Store.sample ? 'Слова из словаря кота разберутся сразу. Незнакомые можно спросить у Claude прямо в карточке слова.' : 'Нажми на любое слово. Если кот его не знает, он найдёт его в интернете: перевод — в Google Переводчике (если он молчит — в MyMemory), начальную форму и грамматику — в Викисловаре (CC BY-SA). Ещё кот переводит кусок фразы вокруг слова и показывает, что слово значит именно в ней. Найденное запоминается в этом браузере.'; };
     setInfo(); document.addEventListener('kot:sample', setInfo, { once: true });
     const go = () => {
       const text = ta.value.trim(); try { localStorage.setItem('kot-mytext', ta.value); } catch (e) { }
       box.innerHTML = '';
       for (const para of text.split(/\n\s*\n|\n/).filter(p => p.trim())) box.append(h('div', { 'data-text': para }, h('p', { style: 'margin-bottom:14px' }, tokens(para))));
     };
+    const pick = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: async () => {
+      const f = pick.files[0]; pick.value = ''; if (!f) return;
+      photoBtn.disabled = true; photoBtn.textContent = 'Готовлю распознавание…';
+      try {
+        const t = await photoText(f, p => { photoBtn.textContent = 'Читаю фото… ' + p + '%'; });
+        if (t) { ta.value = t; go(); toast('Текст с фото готов, проверь опечатки'); } else toast('На фото не нашлось текста');
+      } catch (e) { toast('Не получилось прочитать фото. Проверь интернет'); }
+      photoBtn.disabled = false; photoBtn.textContent = 'Текст с фото';
+    } });
+    const photoBtn = h('button', { class: 'btn ghost', onclick: () => pick.click() }, 'Текст с фото');
     w.append(h('p', { class: 'lead' }, bk
-      ? `Вставь абзац из «${bk.title}» — каждое слово станет кликабельным.` + (bk.v === 'br' ? ' Книга бразильская: частые бразильские слова кот узнаёт и подсказывает, как говорят в Португалии.' : ' Читай по чуть-чуть: одна страница в день уже много.')
-      : 'Вставь абзац из своей книги — каждое слово станет кликабельным. Читай по чуть-чуть: одна страница в день уже много.'), ta,
-      h('div', { class: 'chips' }, h('button', { class: 'btn gold', onclick: go }, 'Разметить текст'), h('button', { class: 'btn ghost', onclick: () => say(ta.value) }, 'Прочитать вслух')), info, box);
+      ? `Вставь абзац из «${bk.title}» или сфотографируй страницу — каждое слово станет кликабельным.` + (bk.v === 'br' ? ' Книга бразильская: частые бразильские слова кот узнаёт и подсказывает, как говорят в Португалии.' : ' Читай по чуть-чуть: одна страница в день уже много.')
+      : 'Вставь абзац из своей книги или сфотографируй страницу — каждое слово станет кликабельным. Читай по чуть-чуть: одна страница в день уже много.'), ta,
+      h('div', { class: 'chips' }, h('button', { class: 'btn gold', onclick: go }, 'Разметить текст'), photoBtn, h('button', { class: 'btn ghost', onclick: () => say(ta.value) }, 'Прочитать вслух'), pick), info, box);
     readerize(box); go();
   });
 
