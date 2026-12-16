@@ -64,6 +64,41 @@
   /* бразильские слова из пака «Бразильский → европейский»: подсказываем, как говорят в Португалии */
   const BRW = new Map();
   for (const w of window.BR_PT || []) { const bare = lower(w[0]).replace(/^(o|a|os|as)\s+/, ''); if (!/[\s,]/.test(bare)) BRW.set(bare, w); }
+  /* ---------- устойчивые сочетания: alguma vez — «когда-нибудь», хотя alguma — «какая-то», а vez — «раз» ----------
+     Берём ключи с пробелом из словаря кота, колоду «Устойчивые выражения» и выражения из тематических колод и книг */
+  const COMBO = [];
+  {
+    const seen = new Set();
+    const add = (pt, ru, g) => {
+      for (const part of String(pt).split(' / ')) {
+        const key = lower(part).replace(/\([^)]*\)/g, ' ').replace(/[!?.,…«»"¿¡]/g, ' ').replace(/^(o|a|os|as|um|uma)\s+/, '').replace(/\s+/g, ' ').trim(), toks = key.split(' ');
+        if (toks.length < 2 || toks.length > 5 || seen.has(key)) continue;
+        seen.add(key); COMBO.push({ toks, pt: part.replace(/[!?.]+$/, '').trim(), ru, g: g || '' });
+      }
+    };
+    const exOf = w => [w[2] && w[3] ? w[2] + ' — ' + w[3] : w[2], w[4]].filter(Boolean).join('\n');
+    for (const k in window.GLOSS) if (k.includes(' ')) add(k, GLOSS[k][0], GLOSS[k][1]);
+    for (const w of window.PHRASES || []) add(w[0], w[1], exOf(w));
+    for (const t of [...TOPICS, ...(window.BOOKS || []), ...(window.BASIC_PACKS || [])]) for (const w of t.words) add(w[0], w[1], exOf(w));
+    COMBO.sort((a, b) => b.toks.length - a.toks.length);   /* длинные первыми: de vez em quando раньше, чем em quando */
+  }
+  /* слово из текста подходит к слову сочетания, если совпадает само, его начальная форма (tenho → ter: так ter de узнаётся в любом времени)
+     или предлог внутри слияния (perto do rio → perto de) */
+  const CONTR = { do: 'de', da: 'de', dos: 'de', das: 'de', dum: 'de', duma: 'de', no: 'em', na: 'em', nos: 'em', nas: 'em', num: 'em', numa: 'em', ao: 'a', aos: 'a', 'à': 'a', 'às': 'a', pelo: 'por', pela: 'por', pelos: 'por', pelas: 'por' };
+  const lemmas = w => (VIDX.get(w) || []).map(r => lower(r.v.inf));
+  const textForms = t => { const w = lower(t), b = w.split('-')[0]; return new Set([w, b, CONTR[w], ...lemmas(w), ...lemmas(b)].filter(Boolean)); };
+  function comboOf(raw, ctx) {
+    const ws = [...ctx.matchAll(WORD)].map(m => m[0]);
+    let i = ws.indexOf(raw); if (i < 0) i = ws.findIndex(x => lower(x) === lower(raw));
+    if (i < 0 || ws.length < 2) return null;
+    const tf = ws.map(textForms);
+    for (const c of COMBO) {
+      const n = c.toks.length;
+      for (let s = Math.max(0, i - n + 1); s <= i && s + n <= ws.length; s++)
+        if (c.toks.every((k, j) => tf[s + j].has(k))) return { k: 'Сочетание ' + c.pt, m: c.ru, g: c.g, sg: c.g, combo: c.pt };
+    }
+    return null;
+  }
   const known = w => window.GLOSS[w] ? { ru: GLOSS[w][0] } : LEX.get(w) || (VIDX.get(w) ? { ru: VIDX.get(w)[0].v.ru } : null);
 
   function verbEntry(r, word) {
@@ -361,7 +396,7 @@
     return { pt: ctx.slice(ws[a].index, ws[b].index + ws[b][0].length), others: ws.slice(a, b + 1).map(m => m[0]).filter((w, j) => j + a !== i), whole: a === 0 && b === ws.length - 1 };
   }
   function ctxMatch(raw, entries, others, tr) {
-    const tk = [...tr.matchAll(/[А-Яа-яЁё]+/g)].map(m => ({ s: m[0].toLocaleLowerCase('ru'), n: ruNorm(m[0]) }));
+    const tk = [...tr.matchAll(/[А-Яа-яЁё]+/g)].map(m => ({ s: m[0].toLocaleLowerCase('ru'), n: ruNorm(m[0]), at: m.index, end: m.index + m[0].length }));
     const sc = (ws, t) => ws.reduce((x, w) => Math.max(x, ruHit(w, t.n)), 0);
     const mine = ruWords(entries.map(e => e.m));
     /* в переводе фразы нашлось одно из значений слова: jogara → «играл»; соседние слова того же значения берём вместе: liga-me → «позвони мне» */
@@ -371,7 +406,7 @@
       let a = best.j, b = best.j;
       while (a > 0 && sc(mine, tk[a - 1])) a--;
       while (b < tk.length - 1 && sc(mine, tk[b + 1])) b++;
-      return { here: tk.slice(a, b + 1).map(t => t.s).join(' '), e: best.e };
+      return { here: tr.slice(tk[a].at, tk[b].end).toLocaleLowerCase('ru'), e: best.e };   /* кусок перевода целиком, с дефисом: «когда-либо» */
     }
     /* значений слова в переводе нет: вычёркиваем переводы соседних слов, и если осталось одно-два слова подряд, это и есть нажатое */
     if (PT_FUNC.has(lower(raw))) return null;
@@ -394,30 +429,38 @@
     if (!tr) return;
     const x = ctxMatch(raw, entries, ph.others, tr);
     /* у слова несколько прочтений (casas — «дома» и «ты женишься»): говорим, какое подошло */
-    const which = x && x.e && /^(Глагол|Форма слова) /.test(x.e.k) && new Set(entries.map(e => e.m)).size > 1 ? `\nЗдесь это ${lower(x.e.k.split(' · ')[0])}.` : '';
+    const which = x && x.e && /^(Глагол|Форма слова|Сочетание) /.test(x.e.k) && new Set(entries.map(e => e.m)).size > 1 ? `\nЗдесь это ${lower(x.e.k.split(' · ')[0])}.` : '';
     box.append(anBlock(x ? { k, m: x.here, g: `«${ph.pt}» — ${tr}${which}` } : { k, m: tr, g: `«${ph.pt}»` }));
   }
   function showWord(raw, ctx, span, root) {
     document.querySelectorAll('.w.sel').forEach(x => x.classList.remove('sel'));
     if (span) span.classList.add('sel');
-    const entries = lookup(raw);
+    const entries = lookup(raw), combo = ctx ? comboOf(raw, ctx) : null;
     pop.innerHTML = '';
     pop.append(popHead(raw, sayBtn(raw)));
     const webBox = h('div'), ctxBox = h('div'), aiBox = h('div');
     let webP = null;
+    if (combo) pop.append(anBlock(combo));   /* сочетание первым: в alguma vez важнее «когда-нибудь», чем «какая-то» */
     if (entries.length) entries.forEach(e => pop.append(anBlock(e)));
     else if (Store.sample) pop.append(anBlock({ k: 'Нет в словаре кота', m: 'Это слово кот пока не знает.', g: 'Спроси Claude или открой толковый словарь Priberam.' }));
     else webP = showWeb(raw, webBox, entries);
+    if (combo) entries.unshift(combo);   /* после поиска в сети: само слово всё равно разбираем */
     pop.append(webBox, ctxBox, aiBox);
     const ph = !Store.sample && ctx ? ctxPhrase(raw, ctx) : null;
     if (ph) ctxWeb(raw, ph, ctxBox, entries, webP);
     const isSaved = savedSet().has(lower(raw));
     const saveBtn = h('button', { class: 'btn gold', disabled: isSaved ? true : null, onclick: () => {
-      const best = entries[0];
+      const best = entries.find(e => !e.combo);
       S.words.unshift({ w: raw, ru: best ? best.m : '', g: best ? ('sg' in best ? best.sg : best.g) || '' : '', gv: 2, ctx, at: Date.now() });
       Store.save('words'); saveBtn.disabled = true; saveBtn.textContent = 'Сохранено ✓';
       if (root) markSaved(root); toast('Слово в «Моих словах»');
     } }, isSaved ? 'Уже в моих словах' : 'В мои слова');
+    /* сочетание сохраняется отдельной записью в «Мои слова»: alguma vez — когда-нибудь */
+    const cbSaved = !!combo && S.words.some(x => !x.ph && lower(x.w) === lower(combo.combo));
+    const cbBtn = combo ? h('button', { class: 'btn', disabled: cbSaved ? true : null, onclick: () => {
+      S.words.unshift({ w: combo.combo, ru: combo.m, g: combo.g, gv: 2, ctx, at: Date.now() });
+      Store.save('words'); cbBtn.disabled = true; cbBtn.textContent = 'Сочетание сохранено ✓'; toast('Сочетание в «Моих словах»');
+    } }, cbSaved ? 'Сочетание уже сохранено' : 'Сочетание в мои слова') : null;
     /* фраза целиком: всё предложение со словом; перевод тот же, что у «Перевести фразу», и лежит в той же памяти */
     const phSaved = !!ctx && S.words.some(x => x.ph && lower(x.w) === lower(ctx));
     const phBtn = ctx && ctx !== raw ? h('button', { class: 'btn', disabled: phSaved ? true : null, onclick: async () => {
@@ -427,7 +470,7 @@
       if (item.ru) return;
       try { const r = await trWeb(ctx.slice(0, 480)); if (r && r.text) { item.ru = webMemo['s:' + ctx] = r.text; memoSave(); Store.save('words'); } } catch (e) { }
     } }, phSaved ? 'Фраза уже сохранена' : 'Фразу в мои фразы') : null;
-    const acts = h('div', { class: 'acts' }, saveBtn, phBtn);
+    const acts = h('div', { class: 'acts' }, saveBtn, cbBtn, phBtn);
     if (Store.sample) {
       acts.append(h('button', { class: 'btn', onclick: async ev => {
         ev.currentTarget.disabled = true; aiBox.innerHTML = ''; aiBox.append(anBlock({ k: 'Claude', m: 'Думаю…' }));
