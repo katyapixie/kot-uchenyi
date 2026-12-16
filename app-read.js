@@ -124,7 +124,7 @@
     const parts = text.match(/[^.!?…]+[.!?…»]*/g) || [text];
     return (parts.find(p => p.includes(word)) || text).trim().slice(0, 300);
   }
-  const savedSet = () => new Set(S.words.map(w => lower(w.w)));
+  const savedSet = () => new Set(S.words.filter(w => !w.ph).map(w => lower(w.w)));
   function markSaved(root) { const set = savedSet(); root.querySelectorAll('.w').forEach(s => s.classList.toggle('saved', set.has(lower(s.dataset.w)))); }
   function readerize(root) {
     root.addEventListener('click', e => {
@@ -418,7 +418,16 @@
       Store.save('words'); saveBtn.disabled = true; saveBtn.textContent = 'Сохранено ✓';
       if (root) markSaved(root); toast('Слово в «Моих словах»');
     } }, isSaved ? 'Уже в моих словах' : 'В мои слова');
-    const acts = h('div', { class: 'acts' }, saveBtn);
+    /* фраза целиком: всё предложение со словом; перевод тот же, что у «Перевести фразу», и лежит в той же памяти */
+    const phSaved = !!ctx && S.words.some(x => x.ph && lower(x.w) === lower(ctx));
+    const phBtn = ctx && ctx !== raw ? h('button', { class: 'btn', disabled: phSaved ? true : null, onclick: async () => {
+      const item = { w: ctx, ru: webMemo['s:' + ctx] || '', g: '', ph: true, at: Date.now() };
+      S.words.unshift(item); Store.save('words');
+      phBtn.disabled = true; phBtn.textContent = 'Фраза сохранена ✓'; toast('Фраза в «Моих фразах»');
+      if (item.ru) return;
+      try { const r = await trWeb(ctx.slice(0, 480)); if (r && r.text) { item.ru = webMemo['s:' + ctx] = r.text; memoSave(); Store.save('words'); } } catch (e) { }
+    } }, phSaved ? 'Фраза уже сохранена' : 'Фразу в мои фразы') : null;
+    const acts = h('div', { class: 'acts' }, saveBtn, phBtn);
     if (Store.sample) {
       acts.append(h('button', { class: 'btn', onclick: async ev => {
         ev.currentTarget.disabled = true; aiBox.innerHTML = ''; aiBox.append(anBlock({ k: 'Claude', m: 'Думаю…' }));
@@ -481,7 +490,7 @@
       w.append(box);
       readerize(box);
       const next = STORIES[STORIES.indexOf(s) + 1];
-      w.append(h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => A.openWords() }, 'Мои слова'), next ? h('button', { class: 'btn gold', onclick: () => { A.back(); openStory(next.id); } }, 'Дальше: ' + next.title) : null));
+      w.append(h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => A.openWords() }, 'Мои слова и фразы'), next ? h('button', { class: 'btn gold', onclick: () => { A.back(); openStory(next.id); } }, 'Дальше: ' + next.title) : null));
     });
   }
   A.openStory = openStory;
@@ -598,26 +607,26 @@
     }
   });
 
-  /* ---------- мои слова ---------- */
-  A.openWords = () => open('Мои слова', w => {
+  /* ---------- мои слова и фразы: один список S.words, у фраз пометка ph ---------- */
+  A.openWords = () => open('Мои слова и фразы', w => {
     const draw = () => {
       w.innerHTML = '';
       w.append(h('p', { class: 'lead' }, Store.db
-        ? 'Слова, которые ты сохранила при чтении. Из слов с переводом собирается колода. Можешь написать мне в чате «сделай карточки из моих слов» — я увижу этот список и соберу колоду с примерами.'
-        : 'Слова, которые ты сохранила при чтении. Из слов с переводом собирается колода. Список хранится только в этом браузере. Чтобы получить из него карточки с примерами, скопируй его и вставь в чат с Claude.'));
-      const withRu = S.words.filter(x => x.ru).length, missing = S.words.filter(x => !x.ru);
+        ? 'Слова и фразы, которые ты сохранила при чтении. Из тех, у которых есть перевод, собираются колоды. Можешь написать мне в чате «сделай карточки из моих слов» — я увижу этот список и соберу колоду с примерами.'
+        : 'Слова и фразы, которые ты сохранила при чтении. Из тех, у которых есть перевод, собираются колоды. Список хранится только в этом браузере. Чтобы получить из него карточки с примерами, скопируй его и вставь в чат с Claude.'));
+      const missing = S.words.filter(x => !x.ru);
       const row = h('div', { class: 'chips' });
-      if (withRu) row.append(h('button', { class: 'btn gold', onclick: () => A.startDeck('mine') }, `Учить карточками (${withRu})`));
       if (!Store.db && S.words.length) row.append(h('button', { class: 'btn', onclick: async () => {
-        const text = 'Мои слова из «Кота учёного»:\n' + S.words.map(x => `${x.w} — ${x.ru || '?'}${x.ctx ? ' («' + x.ctx + '»)' : ''}`).join('\n');
+        const line = x => `${x.w} — ${x.ru || '?'}${x.ctx ? ' («' + x.ctx + '»)' : ''}`, ws = S.words.filter(x => !x.ph), ps = S.words.filter(x => x.ph);
+        const text = [ws.length ? 'Мои слова из «Кота учёного»:\n' + ws.map(line).join('\n') : '', ps.length ? 'Мои фразы из «Кота учёного»:\n' + ps.map(line).join('\n') : ''].filter(Boolean).join('\n\n');
         try { await navigator.clipboard.writeText(text); toast('Список скопирован — вставь его в чат'); }
         catch (e) { const ta = h('textarea', { readonly: true }); ta.value = text; row.after(ta); ta.select(); toast('Выдели и скопируй текст ниже'); }
       } }, 'Скопировать список'));
       if (Store.sample && missing.length) row.append(h('button', { class: 'btn', onclick: async ev => {
         ev.currentTarget.disabled = true; ev.currentTarget.textContent = 'Claude думает…';
         try {
-          const r = await Store.sample.json('Ты — репетитор европейского португальского (pt-PT). Для каждого слова дай перевод на русский в данном контексте и разбор формы. Ответь только JSON-массивом [{"w": "слово как дано", "ru": "перевод", "lemma": "начальная форма", ' + CLAUDE_FORM + '}] в том же порядке. Слова: ' + JSON.stringify(missing.slice(0, 40).map(x => ({ w: x.w, ctx: x.ctx || '' }))), { modelTier: 'quick' });
-          if (Array.isArray(r)) for (const it of r) { const sw = S.words.find(x => lower(x.w) === lower(String(it.w || ''))); if (sw && it.ru) { sw.ru = String(it.ru); sw.g = claudeEntry(it, sw.w).sg; sw.gv = 2; } }
+          const r = await Store.sample.json('Ты — репетитор европейского португальского (pt-PT). Для каждого слова или фразы дай перевод на русский в данном контексте и, для слова, разбор формы. Ответь только JSON-массивом [{"w": "слово или фраза как дано", "ru": "перевод", "lemma": "начальная форма", ' + CLAUDE_FORM + '}] в том же порядке. Слова и фразы: ' + JSON.stringify(missing.slice(0, 40).map(x => ({ w: x.w, ctx: x.ctx || '' }))), { modelTier: 'quick' });
+          if (Array.isArray(r)) for (const it of r) { const sw = S.words.find(x => lower(x.w) === lower(String(it.w || ''))); if (sw && it.ru) { sw.ru = String(it.ru); sw.g = sw.ph ? '' : claudeEntry(it, sw.w).sg; sw.gv = 2; } }
           Store.save('words'); toast('Переводы добавлены');
         } catch (e) { toast(e && e.code === 'rate_limited' ? 'Слишком много запросов, попробуй позже' : 'Claude сейчас не ответил'); }
         draw();
@@ -627,19 +636,31 @@
         let done = 0;
         for (const sw of missing.slice(0, 40)) {
           b.textContent = `Ищу в сети… ${done + 1} из ${Math.min(missing.length, 40)}`;
-          try { const [e] = await webFresh(sw.w); if (e) { sw.ru = e.m; sw.g = e.sg || e.g; sw.gv = 2; done++; } } catch (e) { }
+          try {
+            if (sw.ph) { const r = await trWeb(sw.w.slice(0, 480)); if (r && r.text) { sw.ru = webMemo['s:' + sw.w] = r.text; memoSave(); done++; } }
+            else { const [e] = await webFresh(sw.w); if (e) { sw.ru = e.m; sw.g = e.sg || e.g; sw.gv = 2; done++; } }
+          } catch (e) { }
         }
         Store.save('words'); toast(done ? `Нашлись переводы: ${done}` :'Перевести не получилось. Проверь интернет.');
         draw();
       } }, `Перевести из сети (${missing.length})`));
       w.append(row);
-      if (!S.words.length) { w.append(h('div', { class: 'note' }, 'Пока пусто. Открой любую историю, нажми на слово и выбери «В мои слова».')); return; }
-      const list = h('div', { class: 'list' });
-      S.words.forEach((x, i) => list.append(h('div', { class: 'li' },
-        h('div', { class: 't' }, h('b', null, x.w), h('span', null, x.ru || 'без перевода'), x.ctx ? h('span', { style: 'font-style:italic;color:var(--mist)' }, x.ctx) : null),
-        sayBtn(x.w, true),
-        h('button', { class: 'say sm', 'aria-label': 'Удалить', html: ico('x'), onclick: () => { S.words.splice(i, 1); Store.save('words'); draw(); } }))));
-      w.append(list);
+      if (!S.words.length) { w.append(h('div', { class: 'note' }, 'Пока пусто. Открой любую историю, нажми на слово и выбери «В мои слова» или «Фразу в мои фразы».')); return; }
+      /* два блока, у каждого своя колода: «Мои слова» (mine) и «Мои фразы» (mineph) */
+      const block = (title, ph, deck, empty) => {
+        const items = S.words.map((x, i) => ({ x, i })).filter(({ x }) => !!x.ph === ph), withRu = items.filter(({ x }) => x.ru).length;
+        w.append(h('h4', null, title));
+        if (withRu) w.append(h('div', { class: 'chips' }, h('button', { class: 'btn gold', onclick: () => A.startDeck(deck) }, `Учить карточками (${withRu})`)));
+        if (!items.length) { w.append(h('div', { class: 'note' }, empty)); return; }
+        const list = h('div', { class: 'list' });
+        items.forEach(({ x, i }) => list.append(h('div', { class: 'li' },
+          h('div', { class: 't' }, h('b', null, x.w), h('span', null, x.ru || 'без перевода'), x.ctx ? h('span', { style: 'font-style:italic;color:var(--mist)' }, x.ctx) : null),
+          sayBtn(x.w, true),
+          h('button', { class: 'say sm', 'aria-label': 'Удалить', html: ico('x'), onclick: () => { S.words.splice(i, 1); Store.save('words'); draw(); } }))));
+        w.append(list);
+      };
+      block('Мои слова', false, 'mine', 'Слов пока нет. Нажми на слово в тексте и выбери «В мои слова».');
+      block('Мои фразы', true, 'mineph', 'Фраз пока нет. Нажми на любое слово фразы и выбери «Фразу в мои фразы».');
     };
     upgradeLocal();
     draw();
@@ -667,7 +688,7 @@
   A.openPlan = () => open('План обучения', w => {
     const go = {
       irr: ['Неправильные глаголы', () => A.openDeck('irr')], reg: ['Правильные глаголы', () => A.openDeck('reg')],
-      drill: ['Тренажёр форм', A.openDrill], songs: ['Песни', A.openSongs], mytext: ['Мой текст', A.openMyText], words: ['Мои слова', A.openWords], books: ['Книжная полка', A.openBooks],
+      drill: ['Тренажёр форм', A.openDrill], songs: ['Песни', A.openSongs], mytext: ['Мой текст', A.openMyText], words: ['Мои слова и фразы', A.openWords], books: ['Книжная полка', A.openBooks],
       lessons: ['Уроки с репетитором', A.openLessons], phrases: ['Фразы на каждый день', () => A.openPackList('phrase')], fuse: ['Слияния предлогов', () => A.openPackList('fuse')]
     };
     for (const t of TOPICS) go[t.id] = [t.title, () => A.openDeck(t.id)];

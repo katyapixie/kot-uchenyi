@@ -205,7 +205,9 @@
       ...(window.LESSON_FOLDERS || []).flatMap(f => f.packs.map(pk => ({ id: pk.id, title: pk.title, sub: pk.sub, lesson: f.title, cards: pk.items.map(it => phraseCard('l:' + pk.id + ':', it)).filter(Boolean) }))),
       ...(window.BOOKS || []).map(b => ({ id: b.id, title: b.title + ' · слова', sub: 'слова перед чтением', book: true, cards: b.words.map(w => wordCard('bk:' + b.id + ':', w)) })),
       ...(window.BR_PT ? [{ id: 'br', title: 'Бразильский → европейский', sub: 'чтобы читать бразильские книги', book: true, cards: BR_PT.map(w => wordCard('br:', w)) }] : []),
-      { id: 'mine', title: 'Мои слова', sub: 'из чтения', mine: true, cards: S.words.filter(w => w.ru).map(w => wordCard('m:', [w.w, w.ru, w.ctx || '', '', w.g || ''])) }
+      { id: 'mine', title: 'Мои слова', sub: 'из чтения', mine: true, cards: S.words.filter(w => w.ru && !w.ph).map(w => wordCard('m:', [w.w, w.ru, w.ctx || '', '', w.g || ''])) },
+      /* фразы лежат в том же списке «Моих слов» с пометкой ph */
+      { id: 'mineph', title: 'Мои фразы', sub: 'из чтения', mine: true, ph: true, cards: S.words.filter(w => w.ru && w.ph).map(w => wordCard('m:', [w.w, w.ru, '', '', ''])) }
     ];
     for (const d of Store.decks) if (Array.isArray(d.items)) list.push({ id: 'c:' + d.id, title: d.title || 'Колода от кота', sub: d.sub || 'добавлено из чата', claude: true, cards: d.items.map(w => wordCard('c:' + d.id + ':', w)) });
     return list;
@@ -293,7 +295,7 @@
       tile('pen', 'Мой текст', 'вставь абзац из своей книги', () => App.openMyText()),
       tile('shelf', 'Книжная полка', booksDue ? `${booksDue} к повторению` : 'Маленький принц, Моника, Амаду…', () => App.openBooks()),
       tile('target', 'Задание дня', doneToday ? 'выполнено сегодня ✓' : MISSIONS[mi].title, () => App.openMission(), 'gold'),
-      tile('star', 'Мои слова', S.words.length ? `${S.words.length} сохранено` : 'слова из чтения', () => App.openWords()),
+      tile('star', 'Мои слова и фразы', S.words.length ? `${S.words.length} сохранено` : 'слова и фразы из чтения', () => App.openWords()),
       ...Store.decks.map(d => tile('cards', d.title || 'Колода от кота', deckSub(D('c:' + d.id)), () => openDeck('c:' + d.id))),
       tile('map', 'План обучения', 'от первых фраз до Гарри Поттера', () => App.openPlan(), 'wide')
     );
@@ -389,7 +391,7 @@
         w.append(h('div', { class: 'note' }, ...TENSES.map(t => h('div', { style: 'margin-bottom:6px' }, h('b', null, t.name), ' — ', t.when))),
           h('p', { class: 'lead', style: 'font-size:14px' }, 'Золотым выделены неправильные формы — их и надо запомнить. Остальное строится по правилу.'));
       }
-      if (d.mine && !d.cards.length) w.append(h('p', { class: 'lead' }, 'Здесь появятся слова, которые ты сохранишь при чтении. Нажми на слово в любой истории и выбери «В мои слова».'));
+      if (d.mine && !d.cards.length) w.append(h('p', { class: 'lead' }, d.ph ? 'Здесь появятся фразы, которые ты сохранишь при чтении. Нажми на любое слово фразы и выбери «Фразу в мои фразы».' : 'Здесь появятся слова, которые ты сохранишь при чтении. Нажми на слово в любой истории и выбери «В мои слова».'));
       const list = h('div', { class: 'list' });
       for (const c of d.cards) list.append(h('div', { class: 'li', style: 'cursor:pointer', onclick: () => App.showCardPop(c) },
         h('div', { class: 't' }, h('b', null, c.pt), h('span', null, c.ru)), lvl(c.id), sayBtn(c.pt, true)));
